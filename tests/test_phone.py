@@ -201,6 +201,18 @@ def test_case_insensitive_and_unknown_paths(tmp_path):
     assert item.score == 70
 
 
+def test_exact_case_wins_over_case_insensitive_match(tmp_path):
+    folder = str(tmp_path / "lib")
+    upper = MediaItem("A", image_path=f"{folder}/A.jpg", score=50)
+    lower = MediaItem("a", image_path=f"{folder}/a.jpg", score=50)
+    db, loc = make_library(tmp_path, upper, lower)
+    write_change(loc, "1-aaaaaaaa.json", [ev("a.jpg", "set", 1.0, 90)])
+
+    phone.apply_changes(db, loc, [])
+
+    assert (upper.score, lower.score) == (50, 90)
+
+
 def test_broken_change_file_is_renamed(tmp_path):
     folder = str(tmp_path / "lib")
     item = MediaItem("A", image_path=f"{folder}/a.jpg", score=50)

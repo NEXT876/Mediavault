@@ -27,7 +27,7 @@ DATA_DIR = "_MediaVault"
 EXPORT_NAME = "phone.json"
 CHANGES_DIR = "changes"
 MAX_APPLIED = 500
-_RATE_DELTA = {1: -10, 2: -5, 3: 0, 4: 5, 5: 10}
+RATE_DELTA = {1: -10, 2: -5, 3: 0, 4: 5, 5: 10}
 # Change files applied in memory whose export failed, by database path. Without
 # it a failed write would apply the same file again on the next sync.
 _pending: dict[str, list[str]] = {}
@@ -77,14 +77,18 @@ def _read_events(path: str) -> list[dict[str, Any]]:
     return events
 
 
-def _apply(entry: MediaItem, event: dict[str, Any]) -> None:
-    """Apply one event to an entry; see the rules in the module docstring."""
+def apply_event(entry: MediaItem, event: dict[str, Any]) -> None:
+    """Apply one rating or viewing to an entry, the same way on PC and phone.
+
+    ``set`` sets the score; ``rate`` (1-5) moves it by :data:`RATE_DELTA` and
+    counts a rating and a viewing; ``view`` only counts a viewing.
+    """
     kind, at = event["kind"], event["at"]
     if kind == "set":
         entry.score = min(100, max(1, event["value"]))
         return
     if kind == "rate":
-        entry.score = min(100, max(1, entry.score + _RATE_DELTA[event["value"]]))
+        entry.score = min(100, max(1, entry.score + RATE_DELTA[event["value"]]))
         entry.rating_count += 1
     entry.watched_counter += 1
     entry.last_watched = max(entry.last_watched, at)
@@ -126,17 +130,20 @@ def apply_changes(
                 logger.warning("Could not rename %s", path, exc_info=True)
             continue
         done.append(name)
-    entries = {}
+    exact, folded = {}, {}
     for entry in db.snapshot():
         rel = _relative(entry, location)
         if rel is not None:
-            entries.setdefault(rel.lower(), entry)
+            exact.setdefault(rel, entry)
+            folded.setdefault(rel.lower(), entry)
     for event in sorted(events, key=lambda e: e["at"]):
-        entry = entries.get(event["path"].lower())
+        # Exact match first: on Linux "A.jpg" and "a.jpg" are two files.
+        path = event["path"]
+        entry = exact.get(path) or folded.get(path.lower())
         if entry is None:
-            logger.info("Phone change for unknown path dropped: %s", event["path"])
+            logger.info("Phone change for unknown path dropped: %s", path)
         else:
-            _apply(entry, event)
+            apply_event(entry, event)
     return done
 
 
