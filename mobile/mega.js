@@ -1,4 +1,5 @@
-import { Storage } from 'https://cdn.jsdelivr.net/npm/megajs@1.3.9/dist/main.browser-es.mjs'
+// megajs 1.3.9 is vendored (mobile/vendor): the MEGA session must not depend on code a CDN serves at runtime.
+import { Storage } from './vendor/megajs-1.3.9.mjs'
 import { DATA_DIR, UPLOAD_FOLDER, mediaKind, mimeType, uniqueName } from './logic.js'
 
 const THUMB_EDGE = 300
