@@ -106,12 +106,13 @@ class _Index:
         self.keys: set[tuple[str, str, str, str]] = set()
         self.dirty = False
         for entry in db.get_by_type(type_str):
-            if entry.media_path:
-                self.paths.add(volumes.path_key(entry.media_path))
-            if not entry.content_hash and entry.media_path:
+            # file_path, not media_path: a video's preview image is not its identity.
+            if entry.file_path:
+                self.paths.add(volumes.path_key(entry.file_path))
+            if not entry.content_hash and entry.file_path:
                 # Backfill legacy entries once; missing files stay unhashed.
                 entry.content_hash = _try_hash(
-                    volumes.absolute_path(entry.media_path, root)
+                    volumes.absolute_path(entry.file_path, root)
                 )
                 self.dirty = self.dirty or bool(entry.content_hash)
             self._remember(entry)
@@ -135,7 +136,7 @@ class _Index:
 
     def add(self, entry: MediaItem) -> None:
         """Register a freshly added entry in all lookup sets."""
-        self.paths.add(volumes.path_key(entry.media_path))
+        self.paths.add(volumes.path_key(entry.file_path))
         self._remember(entry)
 
 
