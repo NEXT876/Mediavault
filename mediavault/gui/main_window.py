@@ -63,6 +63,7 @@ from mediavault.gui.stick_banner import StickBanner
 from mediavault.gui.stick_dialog import StickDialog
 from mediavault.gui.theme import ThemeManager
 from mediavault.gui.widgets import button
+from mediavault.gui.worker import Worker, run_with_progress
 from mediavault.importer import find_duplicate, import_paths
 from mediavault.library import ALL_GROUPS, SORT_MODES
 from mediavault.models import LibraryRoot, MediaItem, MediaType
@@ -517,17 +518,41 @@ class MainWindow(QMainWindow):
         return True
 
     def auto_scan_folder(self) -> None:
-        """Index new files of the config folder, except in AI mode.
+        """Index new files of the config folder in the background, except in AI mode.
 
-        AI mode extracts metadata from every file, so it only syncs when the
-        user asks for it. An unplugged volume simply yields no new entries:
-        the database already holds the references from the first run. Also
-        exchanges data with the phone viewer (:mod:`mediavault.phone`).
+        Hashing thousands of new files on a stick or an rclone mount takes
+        minutes, so the scan runs in a worker behind a busy dialog. AI mode
+        extracts metadata from every file, so it only syncs when the user asks
+        for it. An unplugged volume simply yields no new entries: the database
+        already holds the references from the first run. Afterwards the data
+        is exchanged with the phone viewer (:mod:`mediavault.phone`).
         """
         location = self._locate()
-        if not self.config.is_ai:
-            library.scan(self.db, self.config.mode, location)
+        if self.config.is_ai or not location.available:
+            self._sync_phone(location)
+            return
+        db = self.db
+        run_with_progress(
+            self,
+            "Durchsuche Ordner nach neuen Dateien …",
+            library.scan,
+            lambda worker: self._on_auto_scanned(worker, db, location),
+            db=db,
+            mode=self.config.mode,
+            location=location,
+        )
+
+    def _on_auto_scanned(
+        self, worker: Worker, db: MediaDatabase, location: LibraryRoot
+    ) -> None:
+        """Sync the phone and show new entries once the background scan is done."""
+        if worker.error is not None:
+            logger.warning("Folder scan failed", exc_info=worker.error)
+        if db is not self.db:
+            return
         self._sync_phone(location)
+        if worker.result is not None and worker.result.added:
+            self.refresh_data()
 
     def _sync_phone(self, location: LibraryRoot) -> None:
         """Import the phone's changes and refresh its export."""
