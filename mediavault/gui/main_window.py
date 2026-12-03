@@ -727,15 +727,12 @@ class MainWindow(QMainWindow):
 
         Returns:
             The stored path (the copy, or the original path), or None when the
-            copy failed or the same content is already in the database.
+            copy failed. Callers check for duplicates before.
         """
         target = self._locate().folder
         if not target:
             return path
-        known = {
-            entry.content_hash for entry in self.db.snapshot() if entry.content_hash
-        }
-        result = copy_into_folder([path], target, known)
+        result = copy_into_folder([path], target)
         return result.copied[0] if result.copied else None
 
     def _create_single(self, media_type: MediaType) -> None:

@@ -30,12 +30,10 @@ class CopyResult:
     Attributes:
         copied: Paths of the stored files in order: the new copy, or the
             original path for files already inside the folder.
-        skipped: Number of files whose content was already known.
         failed: Source paths that could not be read or copied.
     """
 
     copied: list[str] = field(default_factory=list)
-    skipped: int = 0
     failed: list[str] = field(default_factory=list)
 
 
