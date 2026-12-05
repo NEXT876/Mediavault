@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {
-  mediaKind, showsAsImage, fingerprint, contentKey, knownContent, mimeType, collectMedia, listFolders, sortEntries, uniqueName, isNetworkError,
+  mediaKind, showsAsImage, fingerprint, contentKey, parseRange, knownContent, mimeType, collectMedia, listFolders, sortEntries, uniqueName, isNetworkError,
   DATA_DIR, relPath, applyEvents, scoreTier, smartWeight, pickRandom, targetAngle, randomPool, parseEntries, contrastColor, labelFlipped, liveBatches,
 } from './logic.js'
 
@@ -202,4 +202,14 @@ test('knownContent collects the fingerprinted files only', () => {
   const fp = fingerprint(new Uint8Array([9, 9, 9]), 1)
   const nodes = [{ size: 3, attributes: { c: fp } }, { size: 4, attributes: { n: 'old.jpg' } }, { size: 5 }]
   assert.deepEqual([...knownContent(nodes)], [contentKey(fp, 3)])
+})
+
+test('parseRange cuts ranges to the file and the chunk size', () => {
+  assert.deepEqual(parseRange('bytes=0-1', 100, 10), { start: 0, end: 1 })
+  assert.deepEqual(parseRange('bytes=0-', 100, 10), { start: 0, end: 9 })
+  assert.deepEqual(parseRange('bytes=95-200', 100, 10), { start: 95, end: 99 })
+  assert.deepEqual(parseRange('bytes=-5', 100, 10), { start: 95, end: 99 })
+  assert.equal(parseRange('bytes=100-', 100, 10), null)
+  assert.equal(parseRange('bytes=5-2', 100, 10), null)
+  assert.equal(parseRange('items=0-1', 100, 10), null)
 })
