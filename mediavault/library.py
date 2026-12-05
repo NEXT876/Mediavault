@@ -11,12 +11,13 @@ scan, the manual folder sync and the tests share one implementation.
   media for a config mode and for the file dialogs.
 """
 
+import filecmp
 import logging
 import os
 from collections.abc import Iterable
 
 from mediavault.database import MediaDatabase
-from mediavault.importer import import_paths
+from mediavault.importer import content_hash, import_paths
 from mediavault.models import MODE_AI, ImportResult, LibraryRoot, MediaItem, MediaType
 from mediavault.scanner import IMAGE_EXTS, SKIP_DIRS, VIDEO_EXTS, find_new_media
 from mediavault.volumes import absolute_path, path_key
@@ -191,7 +192,51 @@ def scan(db: MediaDatabase, mode: str, location: LibraryRoot) -> ImportResult:
     removed = drop_vanished(db, location)
     result = index_files(db, find_unindexed(db, mode, location), mode, location)
     result.removed = removed
+    if result.duplicates and mode != MODE_AI:
+        result.cleaned = len(delete_duplicate_files(db, mode, location))
     return result
+
+
+def delete_duplicate_files(
+    db: MediaDatabase, mode: str, location: LibraryRoot
+) -> list[str]:
+    """Delete files of the library folder that are copies of an entry's file.
+
+    Only files without an entry are deleted, so the file that carries the
+    ratings stays. A copy must match byte for byte, not only by
+    :func:`content_hash`. In a MEGA-synced folder a deleted file can be
+    restored from MEGA's rubbish bin.
+
+    Returns:
+        Paths of the deleted files.
+    """
+    found = find_unindexed(db, mode, location)
+    candidates = [path for paths in found.values() for path in paths]
+    if not candidates:
+        return []
+    originals: dict[str, str] = {}
+    for entry in db.snapshot():
+        path = absolute_path(entry.file_path, location.volume)
+        if not path or not os.path.isfile(path):
+            continue
+        try:
+            originals.setdefault(entry.content_hash or content_hash(path), path)
+        except OSError:
+            continue
+    deleted = []
+    for path in candidates:
+        try:
+            original = originals.get(content_hash(path))
+            same = original is not None and os.path.normcase(
+                os.path.abspath(original)
+            ) != os.path.normcase(os.path.abspath(path))
+            if same and filecmp.cmp(path, original, shallow=False):
+                os.remove(path)
+                deleted.append(path)
+                logger.info("Deleted duplicate %s (copy of %s)", path, original)
+        except OSError:
+            logger.warning("Could not check or delete %s", path, exc_info=True)
+    return deleted
 
 
 def drop_vanished(db: MediaDatabase, location: LibraryRoot) -> int:

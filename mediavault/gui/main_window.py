@@ -597,8 +597,8 @@ class MainWindow(QMainWindow):
         QMessageBox.information(
             self,
             title,
-            f"{result.added} neu, {result.duplicates} Duplikate, "
-            f"{result.removed} entfernt (Datei gelöscht)",
+            f"{result.added} neu, {result.removed} entfernt (Datei gelöscht), "
+            f"{result.cleaned} doppelte Dateien gelöscht",
         )
 
     def _sync_phone(self, location: LibraryRoot) -> None:
