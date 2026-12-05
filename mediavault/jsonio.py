@@ -2,6 +2,7 @@
 
 import json
 import os
+import time
 from contextlib import suppress
 from typing import Any
 
@@ -22,7 +23,8 @@ def write_json_atomic(
         private: Create the file with ``0600`` permissions (API credentials).
 
     Raises:
-        OSError: When the file cannot be written.
+        OSError: When the file cannot be written, or stays locked by another
+            program for about 5 seconds.
     """
     tmp_path = f"{path}.tmp"
     fd = os.open(
@@ -36,4 +38,21 @@ def write_json_atomic(
         # O_CREAT keeps the mode of an existing leftover temp file.
         with suppress(OSError):
             os.chmod(tmp_path, 0o600)
-    os.replace(tmp_path, path)
+    _replace(tmp_path, path)
+
+
+def _replace(src: str, dst: str, attempts: int = 10, delay: float = 0.1) -> None:
+    """Replace ``dst`` with ``src``, retrying while Windows reports it locked.
+
+    A sync client (MEGA, OneDrive) or a virus scanner briefly holding ``dst``
+    open makes ``os.replace`` fail with ``PermissionError`` on Windows; the
+    lock is gone a moment later.
+    """
+    for attempt in range(attempts):
+        try:
+            os.replace(src, dst)
+            return
+        except PermissionError:
+            if attempt == attempts - 1:
+                raise
+            time.sleep(delay * (attempt + 1))
