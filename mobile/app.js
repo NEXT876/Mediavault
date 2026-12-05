@@ -294,8 +294,25 @@ $('pick').onchange = () => {
   if (!uploads.running) runQueue()
 }
 
+// iOS halts a web app in the background: an upload cannot go on there. The screen stays on while
+// uploading, and a file cut off by leaving the app starts again once the app is back in front.
+let wake = null
+async function keepAwake() {
+  if (uploads.running && !document.hidden) wake = await navigator.wakeLock?.request('screen').catch(() => null)
+}
+document.addEventListener('visibilitychange', keepAwake)
+const inFront = () => new Promise(resolve => {
+  if (!document.hidden) return resolve()
+  document.addEventListener('visibilitychange', function back() {
+    if (document.hidden) return
+    document.removeEventListener('visibilitychange', back)
+    resolve()
+  })
+})
+
 async function runQueue() {
   uploads.running = true
+  keepAwake()
   // the whole library, not only the open folder: the same picture elsewhere counts too
   const known = knownContent(collectMedia(state.lib?.root ?? state.folder))
   const msg = $('up-msg'), prog = $('uprog')
@@ -303,7 +320,8 @@ async function runQueue() {
   msg.hidden = prog.hidden = false
   try {
     while (uploads.items.length) {
-      const { file: f, folder } = uploads.items.shift()
+      const item = uploads.items.shift()
+      const { file: f, folder } = item
       // counted anew on every update, files picked meanwhile raise the total
       const label = () => {
         const total = uploads.done + 1 + uploads.items.length
@@ -319,6 +337,11 @@ async function runQueue() {
         if (!await upload(folder, f, progress, known)) uploads.doubles.push(f.name)
       } catch (e) {
         console.error(f.name, e)
+        if ((item.tries = (item.tries ?? 0) + 1) < 3) { // most likely cut off in the background
+          await inFront()
+          uploads.items.unshift(item)
+          continue
+        }
         uploads.failed.push(f.name)
       }
       uploads.done++
@@ -326,6 +349,8 @@ async function runQueue() {
   } finally {
     prog.hidden = true
     uploads.running = false
+    wake?.release().catch(() => {})
+    wake = null
   }
   const { skipped, doubles, failed } = uploads
   const parts = []
