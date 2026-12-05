@@ -558,6 +558,8 @@ class MainWindow(QMainWindow):
         def work() -> ImportResult | None:
             """Scan the folder, then export the video previews for the phone."""
             result = library.scan(db, mode, location) if scan else None
+            if not scan:  # AI configs only import on request, but drop deleted files
+                library.drop_vanished(db, location)
             phone.export_thumbs(
                 db, location, lambda e: thumbnail_file(e, location.volume, scope)
             )
@@ -593,7 +595,10 @@ class MainWindow(QMainWindow):
         self._on_folder_synced(False)
         result = worker.result
         QMessageBox.information(
-            self, title, f"{result.added} neu, {result.duplicates} Duplikate"
+            self,
+            title,
+            f"{result.added} neu, {result.removed} entfernt (Datei gelöscht), "
+            f"{result.cleaned} doppelte Dateien gelöscht",
         )
 
     def _sync_phone(self, location: LibraryRoot) -> None:

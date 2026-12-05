@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {
-  mediaKind, showsAsImage, fingerprint, mimeType, collectMedia, listFolders, sortEntries, uniqueName, isNetworkError,
+  mediaKind, showsAsImage, fingerprint, contentKey, knownContent, mimeType, collectMedia, listFolders, sortEntries, uniqueName, isNetworkError,
   DATA_DIR, relPath, applyEvents, scoreTier, smartWeight, pickRandom, targetAngle, randomPool, parseEntries, contrastColor, labelFlipped, liveBatches,
 } from './logic.js'
 
@@ -187,4 +187,19 @@ test('fingerprint matches the MEGA SDK', () => {
   assert.deepEqual([...fp.subarray(0, 16)], [...b64('zcVHvjqe_b3S2jNSTelWDw')])
   assert.deepEqual([...fp.subarray(16)], [4, 0x10, 0x09, 0x0a, 0x6b]) // byte count, then the time little-endian
   assert.equal(fingerprint(new Uint8Array([1, 2, 3]), 0), 'AQIDAAAAAAAAAAAAAAAAAAA') // tiny files are their own checksum
+})
+
+test('contentKey matches the same content regardless of its time', () => {
+  const photo = new Uint8Array(50000).map((_, i) => (i * 7) % 256)
+  const other = photo.slice(); other[0] ^= 1 // first sample block differs
+  const key = (bytes, t) => contentKey(fingerprint(bytes, t), bytes.length)
+  assert.equal(key(photo, 1700000000), key(photo, 1800000000))
+  assert.notEqual(key(photo, 1700000000), key(other, 1700000000))
+  assert.notEqual(key(photo, 0), key(photo.subarray(0, 49999), 0)) // size counts
+  assert.equal(contentKey(undefined, 5), '')
+})
+test('knownContent collects the fingerprinted files only', () => {
+  const fp = fingerprint(new Uint8Array([9, 9, 9]), 1)
+  const nodes = [{ size: 3, attributes: { c: fp } }, { size: 4, attributes: { n: 'old.jpg' } }, { size: 5 }]
+  assert.deepEqual([...knownContent(nodes)], [contentKey(fp, 3)])
 })

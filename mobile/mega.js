@@ -1,6 +1,6 @@
 // megajs 1.3.9 is vendored (mobile/vendor): the MEGA session must not depend on code a CDN serves at runtime.
 import { Storage } from './vendor/megajs-1.3.9.mjs'
-import { DATA_DIR, UPLOAD_FOLDER, fingerprint, mimeType, showsAsImage, uniqueName } from './logic.js'
+import { DATA_DIR, UPLOAD_FOLDER, contentKey, fingerprint, mimeType, showsAsImage, uniqueName } from './logic.js'
 
 const THUMB_EDGE = 300
 let persisted = false
@@ -140,21 +140,26 @@ export async function makeThumb(node, blob) {
   }
 }
 
-export async function upload(folder, file, onProgress) {
+// Uploads into folder/Vom Handy. Returns null without uploading when `known` (a Set of contentKey) already
+// holds the file's content; otherwise the new node, whose content is then added to `known`.
+export async function upload(folder, file, onProgress, known = new Set()) {
   const gen = generation
-  const children = folder.children ?? []
-  const target = children.find(n => n.directory && n.name === UPLOAD_FOLDER) ?? await folder.mkdir(UPLOAD_FOLDER)
-  const taken = new Set((target.children ?? []).map(n => n.name.toLowerCase()))
-  const name = uniqueName(file.name, taken)
   // shortcut: the whole file is read into memory (~2x its size); stream the upload only if large videos crash.
   const bytes = new Uint8Array(await file.arrayBuffer())
   // without the fingerprint the MEGA desktop app never syncs the file down to the PC
   const attributes = { c: fingerprint(bytes, (file.lastModified || Date.now()) / 1000) }
+  const key = contentKey(attributes.c, bytes.length)
+  if (known.has(key)) return null
+  const children = folder.children ?? []
+  const target = children.find(n => n.directory && n.name === UPLOAD_FOLDER) ?? await folder.mkdir(UPLOAD_FOLDER)
+  const taken = new Set((target.children ?? []).map(n => n.name.toLowerCase()))
+  const name = uniqueName(file.name, taken)
   const up = target.upload({ name, size: file.size, attributes }, bytes)
   up.on?.('progress', p => onProgress?.(p.bytesUploaded, p.bytesTotal))
   // a failed transfer emits 'error' on the stream; without a listener it would throw and never settle up.complete
   const node = await new Promise((res, rej) => { up.on?.('error', rej); up.complete.then(res, rej) })
   await cachePut('mv-files', './f/' + node.nodeId, new Blob([file], { type: mimeType(name) }), gen)
+  known.add(key)
   await makeThumb(node, file).catch(() => {}) // a failed thumbnail must not fail a finished upload
   return node
 }

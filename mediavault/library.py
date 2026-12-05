@@ -11,14 +11,18 @@ scan, the manual folder sync and the tests share one implementation.
   media for a config mode and for the file dialogs.
 """
 
+import filecmp
+import logging
 import os
 from collections.abc import Iterable
 
 from mediavault.database import MediaDatabase
-from mediavault.importer import import_paths
+from mediavault.importer import content_hash, import_paths
 from mediavault.models import MODE_AI, ImportResult, LibraryRoot, MediaItem, MediaType
-from mediavault.scanner import DATA_DIR, IMAGE_EXTS, VIDEO_EXTS, find_new_media
+from mediavault.scanner import IMAGE_EXTS, SKIP_DIRS, VIDEO_EXTS, find_new_media
 from mediavault.volumes import absolute_path, path_key
+
+logger = logging.getLogger(__name__)
 
 ALL_GROUPS = "Alle Gruppen"
 
@@ -178,30 +182,100 @@ def index_files(
 
 
 def scan(db: MediaDatabase, mode: str, location: LibraryRoot) -> ImportResult:
-    """Index every new file of the library folder.
+    """Drop entries whose file is gone, then index every new file of the folder.
 
     Does nothing and returns empty counts while the folder is unavailable, e.g.
     because the stick is unplugged.
     """
     if not location.available or not os.path.isdir(location.folder):
         return ImportResult()
-    _drop_data_dir_entries(db, location)
-    return index_files(db, find_unindexed(db, mode, location), mode, location)
+    removed = drop_vanished(db, location)
+    result = index_files(db, find_unindexed(db, mode, location), mode, location)
+    result.removed = removed
+    if result.duplicates and mode != MODE_AI:
+        result.cleaned = len(delete_duplicate_files(db, mode, location))
+    return result
 
 
-def _drop_data_dir_entries(db: MediaDatabase, location: LibraryRoot) -> None:
-    """Remove entries an older scan imported from the phone's data folder.
+def delete_duplicate_files(
+    db: MediaDatabase, mode: str, location: LibraryRoot
+) -> list[str]:
+    """Delete files of the library folder that are copies of an entry's file.
 
-    Those files are the exported video previews, not media; the files stay.
+    Only files without an entry are deleted, so the file that carries the
+    ratings stays. A copy must match byte for byte, not only by
+    :func:`content_hash`. In a MEGA-synced folder a deleted file can be
+    restored from MEGA's rubbish bin.
+
+    Returns:
+        Paths of the deleted files.
     """
-    data_dir = os.path.normcase(os.path.join(os.path.abspath(location.folder), DATA_DIR))
-    stale = []
+    found = find_unindexed(db, mode, location)
+    candidates = [path for paths in found.values() for path in paths]
+    if not candidates:
+        return []
+    originals: dict[str, str] = {}
     for entry in db.snapshot():
         path = absolute_path(entry.file_path, location.volume)
-        if path and os.path.normcase(os.path.abspath(path)).startswith(data_dir + os.sep):
-            stale.append(entry)
-    if stale:
-        db.delete_multiple(stale)
+        if not path or not os.path.isfile(path):
+            continue
+        try:
+            originals.setdefault(entry.content_hash or content_hash(path), path)
+        except OSError:
+            continue
+    deleted = []
+    for path in candidates:
+        try:
+            original = originals.get(content_hash(path))
+            same = original is not None and os.path.normcase(
+                os.path.abspath(original)
+            ) != os.path.normcase(os.path.abspath(path))
+            if same and filecmp.cmp(path, original, shallow=False):
+                os.remove(path)
+                deleted.append(path)
+                logger.info("Deleted duplicate %s (copy of %s)", path, original)
+        except OSError:
+            logger.warning("Could not check or delete %s", path, exc_info=True)
+    return deleted
+
+
+def drop_vanished(db: MediaDatabase, location: LibraryRoot) -> int:
+    """Remove entries of the library folder whose file no longer exists.
+
+    Also removes entries an older scan imported from :data:`SKIP_DIRS` (the
+    phone's previews, MEGA's rubbish). Entries outside the folder stay. When
+    every file of the folder is missing, nothing is removed: that looks like a
+    broken mount, not like deleted files, and would lose all ratings.
+
+    Returns:
+        Number of entries removed because their file was missing.
+    """
+    if not location.available or not os.path.isdir(location.folder):
+        return 0
+    folder = os.path.normcase(os.path.abspath(location.folder))
+    skip = {os.path.normcase(name) for name in SKIP_DIRS}
+    present, skipped, missing = 0, [], []
+    for entry in db.snapshot():
+        path = absolute_path(entry.file_path, location.volume)
+        norm = os.path.normcase(os.path.abspath(path)) if path else ""
+        if not norm.startswith(folder + os.sep):
+            continue
+        if skip.intersection(os.path.relpath(norm, folder).split(os.sep)[:-1]):
+            skipped.append(entry)
+        elif os.path.exists(path):
+            present += 1
+        else:
+            missing.append(entry)
+    if missing and not present:
+        logger.warning(
+            "All %d files of %s are missing; keeping their entries",
+            len(missing),
+            location.folder,
+        )
+        missing = []
+    if skipped or missing:
+        db.delete_multiple(skipped + missing)
+    return len(missing)
 
 
 def not_indexed(

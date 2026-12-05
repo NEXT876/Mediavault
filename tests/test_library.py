@@ -1,5 +1,7 @@
 """Tests for indexing the library folder, including stick libraries."""
 
+import os
+
 from mediavault import library
 from mediavault.database import MediaDatabase
 from mediavault.models import MODE_AI, MODE_NORMAL, LibraryRoot, MediaItem, MediaType
@@ -80,6 +82,41 @@ def test_scan_skips_the_phone_data_folder_and_drops_its_old_entries(tmp_path):
     assert (lib / "_MediaVault" / "thumbs" / "p.webp").exists()
 
 
+def test_scan_drops_entries_whose_file_was_deleted(tmp_path):
+    lib = tmp_path / "lib"
+    keep = _touch(lib / "keep.png", b"k")
+    gone = str(lib / "gone.png")
+    outside = str(tmp_path / "elsewhere" / "x.png")  # not in the library folder
+    _touch(lib / "Rubbish" / "gone.png", b"g")  # where MEGA moves deleted files
+    db = MediaDatabase(str(tmp_path / "db.json"))
+    db.entries += [
+        MediaItem("keep", image_path=keep),
+        MediaItem("gone", image_path=gone),
+        MediaItem("outside", image_path=outside),
+    ]
+
+    result = library.scan(db, MODE_NORMAL, LibraryRoot(folder=str(lib)))
+
+    assert result.removed == 1
+    assert result.added == 0  # the rubbish copy is not imported again
+    assert sorted(e.title for e in db.entries) == ["keep", "outside"]
+
+
+def test_scan_keeps_entries_when_every_file_is_missing(tmp_path):
+    lib = tmp_path / "lib"
+    lib.mkdir()  # e.g. an empty rclone mount
+    db = MediaDatabase(str(tmp_path / "db.json"))
+    db.entries += [
+        MediaItem("a", image_path=str(lib / "a.png")),
+        MediaItem("b", image_path=str(lib / "b.png")),
+    ]
+
+    result = library.scan(db, MODE_NORMAL, LibraryRoot(folder=str(lib)))
+
+    assert result.removed == 0
+    assert len(db.entries) == 2
+
+
 def test_scan_does_nothing_while_the_stick_is_unplugged(tmp_path):
     db = MediaDatabase(str(tmp_path / "db.json"))
 
@@ -107,3 +144,57 @@ def test_file_filter_lists_every_known_extension():
 
     assert image_filter.startswith("Bilder (") and "*.png" in image_filter
     assert video_filter.startswith("Videos (") and "*.m4v" in video_filter
+
+
+def test_drop_vanished_ignores_a_missing_folder(tmp_path):
+    db = MediaDatabase(str(tmp_path / "db.json"))
+    db.entries.append(MediaItem("a", image_path=str(tmp_path / "lib" / "a.png")))
+
+    assert library.drop_vanished(db, LibraryRoot(folder=str(tmp_path / "lib"))) == 0
+    assert library.drop_vanished(db, LibraryRoot(folder="")) == 0
+    assert len(db.entries) == 1
+
+
+def test_scan_deletes_byte_identical_copies_and_keeps_the_rated_file(tmp_path):
+    lib = tmp_path / "lib"
+    original = _touch(lib / "cat.png", b"same picture")
+    copy = _touch(lib / "Vom Handy" / "IMG_1.png", b"same picture")
+    other = _touch(lib / "Vom Handy" / "IMG_2.png", b"another picture")
+    db = MediaDatabase(str(tmp_path / "db.json"))
+    db.entries.append(MediaItem("cat", image_path=original, score=90))
+
+    result = library.scan(db, MODE_NORMAL, LibraryRoot(folder=str(lib)))
+
+    assert result.cleaned == 1
+    assert not os.path.exists(copy)
+    assert os.path.exists(original) and os.path.exists(other)
+    assert sorted(e.title for e in db.entries) == ["IMG_2", "cat"]
+
+
+def test_scan_keeps_files_that_only_share_the_quick_hash(tmp_path):
+    lib = tmp_path / "lib"
+    size = 3 * 1024 * 1024  # content_hash only reads the first and last MiB
+    data = bytearray(size)
+    original = _touch(lib / "a.mp4", bytes(data))
+    data[size // 2] = 1
+    lookalike = _touch(lib / "b.mp4", bytes(data))
+    db = MediaDatabase(str(tmp_path / "db.json"))
+    db.entries.append(MediaItem("a", entry_type=MediaType.VIDEO, video_link=original))
+
+    result = library.scan(db, MODE_NORMAL, LibraryRoot(folder=str(lib)))
+
+    assert result.duplicates == 1  # the importer still takes it for a copy
+    assert result.cleaned == 0
+    assert os.path.exists(lookalike)
+
+
+def test_ai_scan_never_deletes_files(tmp_path):
+    lib = tmp_path / "lib"
+    original = _touch(lib / "a.png", b"x")
+    copy = _touch(lib / "b.png", b"x")
+    db = MediaDatabase(str(tmp_path / "db.json"))
+    db.entries.append(MediaItem("a", image_path=original))
+
+    library.scan(db, MODE_AI, LibraryRoot(folder=str(lib)))
+
+    assert os.path.exists(copy)
