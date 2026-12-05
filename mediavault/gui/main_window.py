@@ -431,7 +431,6 @@ class MainWindow(QMainWindow):
         self.inp_search.blockSignals(False)
         self._apply_config_ui()
         self.auto_scan_folder()
-        self.refresh_data()
 
     def _apply_config_ui(self) -> None:
         """Fit the controls to the config and open a page that has entries.
@@ -504,7 +503,6 @@ class MainWindow(QMainWindow):
             # on another machine picked up.
             self.grid.forget_missing()
             self.auto_scan_folder()
-            self.refresh_data()
 
     def _library_ready(self) -> bool:
         """Return False and warn when the config's stick is not connected."""
@@ -525,11 +523,14 @@ class MainWindow(QMainWindow):
         extracts metadata from every file, so it only syncs when the user asks
         for it. An unplugged volume simply yields no new entries: the database
         already holds the references from the first run. Afterwards the data
-        is exchanged with the phone viewer (:mod:`mediavault.phone`).
+        is exchanged with the phone viewer (:mod:`mediavault.phone`) and the
+        grid refreshed; callers must not refresh before, because the grid would
+        read the database while the worker writes to it.
         """
         location = self._locate()
         if self.config.is_ai or not location.available:
             self._sync_phone(location)
+            self.refresh_data()
             return
         db = self.db
         run_with_progress(
@@ -545,14 +546,13 @@ class MainWindow(QMainWindow):
     def _on_auto_scanned(
         self, worker: Worker, db: MediaDatabase, location: LibraryRoot
     ) -> None:
-        """Sync the phone and show new entries once the background scan is done."""
+        """Sync the phone and refresh the grid once the background scan is done."""
         if worker.error is not None:
             logger.warning("Folder scan failed", exc_info=worker.error)
         if db is not self.db:
             return
         self._sync_phone(location)
-        if worker.result is not None and worker.result.added:
-            self.refresh_data()
+        self.refresh_data()
 
     def _sync_phone(self, location: LibraryRoot) -> None:
         """Import the phone's changes and refresh its export."""
