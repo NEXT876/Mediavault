@@ -1,5 +1,5 @@
 import { login, restoreSession, logout, getFile, cachedThumb, makeThumb, exportThumb, upload, epoch, findLibrary, loadExport } from './mega.js'
-import { mediaKind, showsAsImage, collectMedia, listFolders, sortEntries, isNetworkError, scoreTier } from './logic.js'
+import { mediaKind, showsAsImage, knownContent, collectMedia, listFolders, sortEntries, isNetworkError, scoreTier } from './logic.js'
 import * as scores from './scores.js'
 import { showRating, render as renderRating } from './rating.js'
 import * as random from './random.js'
@@ -273,7 +273,9 @@ $('pick').onchange = async () => {
   if (!files.length) return
   const ok = files.filter(f => mediaKind(f.name))
   const skipped = files.filter(f => !mediaKind(f.name)).map(f => f.name)
-  const failed = []
+  const failed = [], doubles = []
+  // the whole library, not only the open folder: the same picture elsewhere counts too
+  const known = knownContent(collectMedia(state.lib?.root ?? state.folder))
   const msg = $('up-msg'), prog = $('uprog')
   const ups = document.querySelectorAll('[data-action="upload"]')
   ups.forEach(b => { b.disabled = true })
@@ -283,7 +285,7 @@ $('pick').onchange = async () => {
       msg.textContent = `Lade hoch ${i + 1}/${ok.length} …`
       prog.value = 0
       try {
-        await upload(state.folder, f, (l, t) => { prog.value = t ? l / t : 0 })
+        if (!await upload(state.folder, f, (l, t) => { prog.value = t ? l / t : 0 }, known)) doubles.push(f.name)
       } catch (e) {
         console.error(f.name, e)
         failed.push(f.name)
@@ -295,6 +297,7 @@ $('pick').onchange = async () => {
   }
   const parts = []
   if (skipped.length) parts.push(`Übersprungen (Format kennt MediaVault nicht): ${skipped.join(', ')}`)
+  if (doubles.length) parts.push(`Schon vorhanden, nicht hochgeladen: ${doubles.join(', ')}`)
   if (failed.length) parts.push(`Fehlgeschlagen: ${failed.join(', ')}`)
   msg.textContent = parts.join('. ')
   msg.hidden = !parts.length

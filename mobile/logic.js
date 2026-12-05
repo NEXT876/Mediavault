@@ -194,3 +194,11 @@ export function fingerprint(bytes, mtime) {
   for (let t = Math.max(0, Math.floor(mtime)); t > 0; t = Math.floor(t / 256)) time.push(t % 256)
   return base64url([...crc, time.length, ...time])
 }
+
+// Identity of a file's content: size and the checksum part of its MEGA fingerprint, without the
+// modification time, so the same picture saved at another time still matches. '' without a fingerprint.
+// shortcut: big files are compared by 4 KB of samples (as MEGA does); a full hash would need the whole download.
+export const contentKey = (fp, size) => (typeof fp === 'string' && fp.length >= 22 ? `${size}:${fp.slice(0, 21)}` : '')
+
+// contentKey of every file in `nodes` that carries a fingerprint (PC uploads and phone uploads since the fix)
+export const knownContent = nodes => new Set(nodes.map(n => contentKey(n.attributes?.c, n.size)).filter(Boolean))
