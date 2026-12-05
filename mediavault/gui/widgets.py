@@ -311,7 +311,9 @@ class MediaCard(QFrame):
         the selection again.
         """
         if event.button() == Qt.MouseButton.LeftButton:
-            if self._suppress_release:
+            # No press seen (it was swallowed, e.g. by the click that closed the
+            # detail dialog) or the release after a double click: no click.
+            if self._suppress_release or self._press_global is None:
                 self._suppress_release = False
                 self._reset_press()
                 event.accept()

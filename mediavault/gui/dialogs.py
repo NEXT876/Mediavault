@@ -22,9 +22,10 @@ from functools import partial
 from html import escape
 from typing import Any
 
-from PyQt6.QtCore import QSize, Qt
+from PyQt6.QtCore import QEvent, QEventLoop, QObject, QSize, Qt
 from PyQt6.QtGui import QIcon, QPixmap
 from PyQt6.QtWidgets import (
+    QApplication,
     QCheckBox,
     QComboBox,
     QDialog,
@@ -49,6 +50,48 @@ from mediavault.gui import file_dialogs
 from mediavault.gui.widgets import button, field_label, hint_label, rounded_pixmap
 from mediavault.importer import content_hash
 from mediavault.models import MODE_AI, MODE_NORMAL, MediaItem, MediaType, VaultConfig
+
+
+class _OutsideClickCloser(QObject):
+    """Reject a dialog when its parent window is clicked; the click is swallowed."""
+
+    def __init__(self, dialog: QDialog) -> None:
+        super().__init__(dialog)
+        self._dialog = dialog
+
+    def eventFilter(self, obj: QObject, event: QEvent) -> bool:
+        """Close on a press inside the parent window, not in the dialog's own popups."""
+        if event.type() in (
+            QEvent.Type.MouseButtonPress,
+            QEvent.Type.MouseButtonDblClick,
+        ) and isinstance(obj, QWidget):
+            if obj.window() is self._dialog.parentWidget().window():
+                self._dialog.reject()
+                return True
+        return False
+
+
+def exec_closable(dialog: QDialog) -> int:
+    """Show ``dialog`` until it is closed, also by a click on its parent window.
+
+    A modal dialog blocks every click on its parent, so the dialog runs
+    non-modal in its own event loop and an application-wide filter turns a
+    click on the parent window into a close.
+
+    Returns:
+        The dialog's result, as :meth:`QDialog.exec` would.
+    """
+    closer = _OutsideClickCloser(dialog)
+    app = QApplication.instance()
+    app.installEventFilter(closer)
+    loop = QEventLoop()
+    dialog.finished.connect(loop.exit)
+    try:
+        dialog.show()
+        loop.exec()
+    finally:
+        app.removeEventFilter(closer)
+    return dialog.result()
 
 
 class DetailDialog(QDialog):

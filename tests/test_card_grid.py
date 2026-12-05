@@ -121,3 +121,57 @@ def test_card_preview_fills_the_square_and_detail_preview_fits(app):
     # Top edge: covered by the image on cards, empty (letterbox) in the detail view.
     assert filled.pixelColor(50, 2).red() == 255
     assert fitted.pixelColor(50, 2).alpha() == 0
+
+
+def test_a_click_ends_the_rubber_band_so_escape_clears(grid):
+    grid, entries = grid
+    grid._on_drag_pressed(entries[0], grid.mapToGlobal(grid.rect().center()))
+    grid._on_card_clicked(entries[0], NONE)
+    assert not grid._rubber.active
+
+    grid.escape()
+    assert grid.selected == set()  # not undone back to the press snapshot
+
+
+def test_rebuilding_the_cards_moves_focus_off_them_and_keeps_the_scroll(app):
+    from PyQt6.QtTest import QTest
+
+    grid = CardGrid()
+    entries = [MediaItem(f"e{i}") for i in range(120)]
+    grid.resize(600, 400)
+    grid.show_entries(entries, root="", scope="")
+    grid.show()
+    grid.activateWindow()
+    if not QTest.qWaitForWindowActive(grid):
+        pytest.skip("platform without window activation")
+    for _ in range(5):
+        app.processEvents()
+    bar = grid.verticalScrollBar()
+    bar.setValue(bar.maximum() // 3)
+    middle = bar.value()
+    grid.cards[30].setFocus()
+
+    grid.show_entries(entries, root="", scope="")
+    app.processEvents()
+
+    assert QApplication.focusWidget() is grid
+    assert bar.value() == middle
+    grid.wait_for_previews(2000)
+
+
+def test_a_release_without_its_press_is_no_click(app):
+    from PyQt6.QtCore import QPoint
+    from PyQt6.QtTest import QTest
+
+    from mediavault.gui.widgets import MediaCard
+
+    card = MediaCard(MediaItem("x"), None)
+    card.show()
+    clicks = []
+    card.clicked.connect(lambda *_: clicks.append(True))
+
+    QTest.mouseRelease(card, Qt.MouseButton.LeftButton, pos=QPoint(10, 10))
+    assert clicks == []  # the press went to the click that closed a dialog
+
+    QTest.mouseClick(card, Qt.MouseButton.LeftButton, pos=QPoint(10, 10))
+    assert clicks == [True]
