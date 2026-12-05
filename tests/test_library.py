@@ -198,3 +198,18 @@ def test_ai_scan_never_deletes_files(tmp_path):
     library.scan(db, MODE_AI, LibraryRoot(folder=str(lib)))
 
     assert os.path.exists(copy)
+
+
+def test_entry_files_lists_own_file_and_a_preview_inside_the_library(tmp_path):
+    lib = tmp_path / "lib"
+    clip = _touch(lib / "clip.mp4")
+    preview = _touch(lib / "clip.jpg")
+    elsewhere = _touch(tmp_path / "shared" / "cover.jpg")
+    location = LibraryRoot(folder=str(lib))
+    video = MediaItem("c", entry_type=MediaType.VIDEO, video_link=clip, image_path=preview)
+    shared = MediaItem("s", entry_type=MediaType.VIDEO, video_link=clip, image_path=elsewhere)
+    gone = MediaItem("g", image_path=str(lib / "gone.png"))
+
+    assert library.entry_files(video, location) == [clip, preview]
+    assert library.entry_files(shared, location) == [clip]
+    assert library.entry_files(gone, location) == []
