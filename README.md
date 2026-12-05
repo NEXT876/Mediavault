@@ -124,9 +124,12 @@ Requires Python 3.10 or newer.
 
 The quickest way is the start script in the repository folder: `start.bat` on
 Windows (double-click) or `./start.sh` on Linux. The first run creates a
-virtual environment in `.venv` and installs MediaVault into it; later runs
-start the app right away. After an update that changes the dependencies,
-delete `.venv` once so the script installs them again.
+virtual environment and installs MediaVault into it; later runs start the
+app right away. After an update that changes the dependencies, delete the
+environment once so the script installs it again. It is
+`%LOCALAPPDATA%\MediaVault\venv` on Windows (outside the project, because
+Windows may block programs inside `Documents` from writing files) and
+`.venv` on Linux.
 
 To set it up by hand instead:
 
