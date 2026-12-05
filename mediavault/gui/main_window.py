@@ -54,6 +54,7 @@ from mediavault.gui.dialogs import (
     DetailDialog,
     EditDialog,
     GroupRandomDialog,
+    exec_closable,
 )
 from mediavault.gui.downloads import DownloadJob, DownloadsPage
 from mediavault.gui.folder_sync import FolderSync
@@ -754,7 +755,7 @@ class MainWindow(QMainWindow):
         dlg = DetailDialog(
             self, entry, self.db, self.grid.pixmap, root=self._locate().volume
         )
-        dlg.exec()
+        exec_closable(dlg)  # a click next to the dialog closes it
         if dlg.edit_requested:
             self._open_edit(entry)
         else:
