@@ -1,6 +1,6 @@
 // megajs 1.3.9 is vendored (mobile/vendor): the MEGA session must not depend on code a CDN serves at runtime.
 import { Storage } from './vendor/megajs-1.3.9.mjs'
-import { DATA_DIR, UPLOAD_FOLDER, contentKey, fingerprint, fingerprintFile, mimeType, showsAsImage, uniqueName } from './logic.js'
+import { DATA_DIR, UPLOAD_FOLDER, contentKey, fingerprint, fingerprintFile, mimeType, parseRange, showsAsImage, uniqueName } from './logic.js'
 
 const THUMB_EDGE = 300
 let persisted = false
@@ -64,7 +64,7 @@ async function cachePut(cacheName, key, blob, gen) {
   }
 }
 
-// shortcut: whole video is held in memory; stream via partial downloads only if big videos cause trouble.
+// The whole file is held in memory: only for pictures and small videos, larger ones are streamed (streamUrl).
 export async function getFile(node, onProgress, signal) {
   const gen = generation
   const key = './f/' + node.nodeId
@@ -180,6 +180,7 @@ export async function upload(folder, file, onProgress, known = new Set()) {
   }
   // a video's copy and preview take seconds: do them after reporting the upload as done
   if (showsAsImage(name)) await keep()
+  else if (file.size > STREAM_MIN) makeThumb(node, file).catch(() => {}) // too big to cache, it is streamed
   else keep().catch(() => {})
   return node
 }
@@ -236,6 +237,46 @@ async function writeChunks(stream, file) {
   stream.end()
   return new Promise(() => {}) // the upload finishes with `done`
 }
+// Videos above this are streamed through sw.js instead of being downloaded whole and cached.
+export const STREAM_MIN = 40e6
+const STREAM_CHUNK = 4 << 20
+const streamed = new Map() // nodeId -> node the service worker may ask for
+
+// URL the service worker answers for `node`, or null without one (first visit, private mode).
+export function streamUrl(node) {
+  if (!navigator.serviceWorker?.controller) return null
+  streamed.set(node.nodeId, node)
+  return `./stream/${encodeURIComponent(node.nodeId)}/${encodeURIComponent(node.name)}`
+}
+
+// Answers the service worker's range requests with the decrypted bytes from MEGA.
+export async function answerRange(data, port) {
+  const node = streamed.get(data.id)
+  if (!node) return port.postMessage({ error: 'unknown' })
+  const r = parseRange(data.range, node.size, STREAM_CHUNK)
+  if (!r) return port.postMessage({ invalid: true, size: node.size })
+  try {
+    const bytes = await downloadRange(node, r.start, r.end)
+    port.postMessage({ ...r, size: node.size, type: mimeType(node.name), bytes }, [bytes.buffer])
+  } catch (e) {
+    port.postMessage({ error: String(e?.message || e) })
+  }
+}
+
+export function downloadRange(node, start, end) {
+  return new Promise((resolve, reject) => {
+    const out = new Uint8Array(end - start + 1)
+    let pos = 0
+    const stream = node.download({ start, end, maxConnections: 1 })
+    stream.on('data', c => {
+      if (pos < out.length) out.set(c.subarray(0, out.length - pos), pos)
+      pos += c.length
+    })
+    stream.on('error', reject)
+    stream.on('end', () => (pos >= out.length ? resolve(out) : reject(new Error('range incomplete'))))
+  })
+}
+
 export async function uploadChanges(dataDir, events, name = newChangeName()) {
   const dir = childDir(dataDir, CHANGES_DIR) ?? await dataDir.mkdir(CHANGES_DIR)
   const body = new TextEncoder().encode(JSON.stringify({ version: 1, events: events }))
