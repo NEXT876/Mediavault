@@ -170,23 +170,40 @@ const base64url = bytes => btoa(String.fromCharCode(...bytes)).replace(/\+/g, '-
 
 // `bytes`: the whole file (Uint8Array); `mtime`: modification time in seconds.
 export function fingerprint(bytes, mtime) {
-  const size = bytes.length
+  return fingerprintOf(bytes.length, (offset, length) => bytes.subarray(offset, offset + length), mtime)
+}
+
+// Same as fingerprint for a File or Blob, reading only the sampled blocks of a large file instead of all of it.
+export async function fingerprintFile(file, mtime) {
+  if (file.size <= 8192) return fingerprint(new Uint8Array(await file.arrayBuffer()), mtime)
+  const blocks = new Map()
+  await Promise.all(sampleOffsets(file.size).map(async o => {
+    blocks.set(o, new Uint8Array(await file.slice(o, o + SAMPLE).arrayBuffer()))
+  }))
+  return fingerprintOf(file.size, offset => blocks.get(offset), mtime)
+}
+
+const SAMPLE = 64, SAMPLES = 32 // 4 parts of 32 samples of 64 bytes, spread over the file
+function sampleOffsets(size) {
+  return Array.from({ length: 4 * SAMPLES }, (_, k) => Math.floor((size - SAMPLE) * k / (4 * SAMPLES - 1)))
+}
+
+// read(offset, length) returns those bytes of the file
+function fingerprintOf(size, read, mtime) {
   const crc = new Uint8Array(16)
   const view = new DataView(crc.buffer)
   if (size <= 16) {
-    crc.set(bytes)
+    crc.set(read(0, size))
   } else if (size <= 8192) {
     for (let i = 0; i < 4; i++) {
-      view.setUint32(i * 4, crc32(bytes.subarray(Math.floor(i * size / 4), Math.floor((i + 1) * size / 4))))
+      const from = Math.floor(i * size / 4)
+      view.setUint32(i * 4, crc32(read(from, Math.floor((i + 1) * size / 4) - from)))
     }
   } else {
-    const BLOCK = 64, BLOCKS = 32 // 4 parts of 32 samples of 64 bytes, spread over the file
+    const offsets = sampleOffsets(size)
     for (let i = 0; i < 4; i++) {
       let c = 0
-      for (let j = 0; j < BLOCKS; j++) {
-        const offset = Math.floor((size - BLOCK) * (i * BLOCKS + j) / (4 * BLOCKS - 1))
-        c = crc32(bytes.subarray(offset, offset + BLOCK), c)
-      }
+      for (let j = 0; j < SAMPLES; j++) c = crc32(read(offsets[i * SAMPLES + j], SAMPLE), c)
       view.setUint32(i * 4, c)
     }
   }
