@@ -209,7 +209,9 @@ An installable web app for iPhone and iPad in the look of the desktop app:
 browse a library's images and videos, open them fullscreen, see and set
 scores (rating 1–5 or an exact score), pick at random (Normal, Smart, Alles,
 Alles Smart, Aus Gruppen), spin the wheel of fortune with the saved wheel
-lists and groups, and upload photos and videos into a `Vom Handy` subfolder.
+lists and groups, upload photos and videos into a `Vom Handy` subfolder, and
+delete them (🗑 in the viewer: into MEGA's rubbish bin, then removed on the PC
+and from MediaVault at its next scan).
 
 1. Install the MEGA desktop app and sync the existing library folder with a
    MEGA folder. Do not move the files: local configs store absolute paths, so

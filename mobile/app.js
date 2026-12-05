@@ -1,4 +1,4 @@
-import { login, restoreSession, logout, getFile, cachedThumb, makeThumb, exportThumb, upload, epoch, findLibrary, loadExport } from './mega.js'
+import { login, restoreSession, logout, getFile, cachedThumb, makeThumb, exportThumb, trash, upload, epoch, findLibrary, loadExport } from './mega.js'
 import { mediaKind, showsAsImage, knownContent, collectMedia, listFolders, sortEntries, isNetworkError, scoreTier } from './logic.js'
 import * as scores from './scores.js'
 import { showRating, render as renderRating } from './rating.js'
@@ -330,7 +330,10 @@ function step(d) {
   if (node) openNode(node)
 }
 
+let shown = null // node in the viewer
+
 async function openNode(node) {
+  shown = node
   const me = ++token
   ctrl?.abort()
   ctrl = new AbortController()
@@ -387,6 +390,7 @@ async function openNode(node) {
 }
 
 function closeViewer() {
+  shown = null
   random.end()
   token++
   ctrl?.abort()
@@ -442,6 +446,22 @@ $('viewer').addEventListener('touchend', e => {
   chrome($('viewer').classList.contains('idle'))
 }, { passive: true })
 $('close').onclick = closeViewer
+$('vdel').onclick = async () => {
+  const node = shown
+  if (!node || !confirm(`„${scores.title(node)}“ löschen? Es landet im MEGA-Papierkorb und verschwindet auch am PC.`)) return
+  $('vdel').disabled = true
+  try {
+    await trash(node)
+    closeViewer()
+    renderGrid()
+  } catch (e) {
+    console.error('delete failed', e)
+    $('vmsg').textContent = isNetworkError(e) ? 'Offline – nicht gelöscht.' : 'Löschen fehlgeschlagen.'
+    $('vmsg').hidden = false
+  } finally {
+    $('vdel').disabled = false
+  }
+}
 $('again').onclick = () => openNode(random.again())
 const showLoop = () => $('loop').setAttribute('aria-pressed', String(store.get('mv-loop') === '1'))
 $('loop').onclick = () => {
