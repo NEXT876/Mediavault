@@ -71,3 +71,19 @@ def test_unplugged_library_refreshes_at_once(monkeypatch):
     window.auto_scan_folder()
     assert pending == []
     assert window.calls == ["phone", "refresh"]
+
+
+def test_sync_button_reports_the_result(monkeypatch):
+    pending = _capture_worker(monkeypatch)
+    shown = []
+    monkeypatch.setattr(
+        main_window.QMessageBox, "information", lambda *args: shown.append(args[2])
+    )
+    window = _Window()
+    window._on_folder_synced = lambda added: window.calls.append("synced")
+
+    window.auto_scan_folder(report=True)
+    pending[0](SimpleNamespace(error=None, result=SimpleNamespace(added=2, duplicates=1)))
+
+    assert window.calls == ["phone", "refresh", "synced"]
+    assert shown == ["2 neu, 1 Duplikate"]

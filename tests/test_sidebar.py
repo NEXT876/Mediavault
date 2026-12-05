@@ -120,3 +120,11 @@ def test_theme_button_shows_the_active_theme(sidebar):
 
     assert "Neon-Theme" in sidebar._btn_theme.text()
     assert "Dunkles Theme" in sidebar._btn_theme.toolTip()
+
+
+@pytest.mark.parametrize("ai", [False, True])
+def test_folder_sync_button_for_every_config_with_a_folder(sidebar, ai):
+    sidebar.set_mode(ai=ai, has_folder=True)
+    assert not sidebar._btn_sync.isHidden()
+    sidebar.set_mode(ai=ai, has_folder=False)
+    assert sidebar._btn_sync.isHidden()

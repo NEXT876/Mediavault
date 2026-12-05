@@ -164,9 +164,7 @@ class MainWindow(QMainWindow):
         self.sidebar.analysis_requested.connect(
             lambda: AnalysisDialog(self, self.db).exec()
         )
-        self.sidebar.sync_requested.connect(
-            lambda: self.folder_sync.start(self.db, self.config.mode, self._locate())
-        )
+        self.sidebar.sync_requested.connect(self._sync_folder)
         self.sidebar.plugin_requested.connect(self._start_plugin_import)
         self.sidebar.wheel_requested.connect(self._show_wheel)
         self.sidebar.config_requested.connect(self._switch_config)
@@ -516,7 +514,23 @@ class MainWindow(QMainWindow):
             return False
         return True
 
-    def auto_scan_folder(self) -> None:
+    def _sync_folder(self) -> None:
+        """Sync the config folder on request.
+
+        AI configs show the found files and import after confirmation; other
+        configs run the same scan as at start (e.g. for files uploaded from
+        the phone) and report how many files were added.
+        """
+        if self.config.is_ai:
+            self.folder_sync.start(self.db, self.config.mode, self._locate())
+        elif not self._locate().available:
+            QMessageBox.warning(
+                self, "Ordner synchronisieren", "Der Ordner ist nicht erreichbar."
+            )
+        else:
+            self.auto_scan_folder(report=True)
+
+    def auto_scan_folder(self, report: bool = False) -> None:
         """Index new files of the config folder in the background, except in AI mode.
 
         Hashing thousands of new files on a stick or an rclone mount takes
@@ -528,6 +542,10 @@ class MainWindow(QMainWindow):
         exchanged with the phone viewer (:mod:`mediavault.phone`) and the grid
         refreshed; callers must not refresh before, because the grid would
         read the database while the worker writes to it.
+
+        Args:
+            report: Show a summary afterwards and record the sync time, for the
+                sync button.
         """
         location = self._locate()
         if not location.available:
@@ -549,11 +567,15 @@ class MainWindow(QMainWindow):
             self,
             "Durchsuche Ordner nach neuen Dateien …",
             work,
-            lambda worker: self._on_auto_scanned(worker, db, location),
+            lambda worker: self._on_auto_scanned(worker, db, location, report),
         )
 
     def _on_auto_scanned(
-        self, worker: Worker, db: MediaDatabase, location: LibraryRoot
+        self,
+        worker: Worker,
+        db: MediaDatabase,
+        location: LibraryRoot,
+        report: bool = False,
     ) -> None:
         """Sync the phone and refresh the grid once the background scan is done."""
         if worker.error is not None:
@@ -562,6 +584,17 @@ class MainWindow(QMainWindow):
             return
         self._sync_phone(location)
         self.refresh_data()
+        if not report:
+            return
+        title = "Ordner synchronisieren"
+        if worker.error is not None:
+            QMessageBox.warning(self, title, f"Fehler beim Durchsuchen: {worker.error}")
+            return
+        self._on_folder_synced(False)
+        result = worker.result
+        QMessageBox.information(
+            self, title, f"{result.added} neu, {result.duplicates} Duplikate"
+        )
 
     def _sync_phone(self, location: LibraryRoot) -> None:
         """Import the phone's changes and refresh its export."""
