@@ -395,6 +395,7 @@ async function openNode(node) {
       el = document.createElement('video')
       el.playsInline = true // own control bar (#vbar) instead of the iOS one
       el.loop = store.get('mv-loop') === '1' // native loop restarts without a gap
+      el.defaultPlaybackRate = el.playbackRate = speed()
       el.onplay = el.onpause = () => { chrome(true); syncBar() }
       el.ontimeupdate = syncBar
       el.preload = 'auto'
@@ -507,6 +508,19 @@ $('loop').onclick = () => {
   if (v) v.loop = store.get('mv-loop') === '1'
 }
 showLoop()
+const SPEEDS = [1, 1.5, 2]
+const speed = () => (SPEEDS.includes(Number(store.get('mv-speed'))) ? Number(store.get('mv-speed')) : 1)
+const showSpeed = () => {
+  $('speed').textContent = `${String(speed()).replace('.', ',')}×`
+  $('speed').setAttribute('aria-pressed', String(speed() !== 1))
+}
+$('speed').onclick = () => {
+  store.set('mv-speed', String(SPEEDS[(SPEEDS.indexOf(speed()) + 1) % SPEEDS.length]))
+  showSpeed()
+  const v = $('vmedia').querySelector('video')
+  if (v) v.defaultPlaybackRate = v.playbackRate = speed()
+}
+showSpeed()
 let touch = null
 $('viewer').addEventListener('touchstart', e => { touch = e.target.closest('#vfoot') ? null : e.changedTouches[0] }, { passive: true })
 $('viewer').addEventListener('touchend', e => {

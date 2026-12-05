@@ -219,6 +219,8 @@
   #vplay { font-size:26px !important; } /* icon size */
   #loop { font-size:22px !important; /* icon size */ color:rgba(255,255,255,.55) !important; position:absolute; right:max(16px, env(safe-area-inset-right)); }
   #loop[aria-pressed="true"] { color:var(--primary) !important; }
+  #speed { width:auto !important; padding:0 6px !important; font-variant-numeric:tabular-nums; color:rgba(255,255,255,.55) !important; position:absolute; left:max(16px, env(safe-area-inset-left)); }
+  #speed[aria-pressed="true"] { color:var(--primary) !important; }
   #vseek { flex:1; width:auto; margin:0; padding:0; height:28px; border:0; background:none; -webkit-appearance:none; appearance:none; }
   #vseek::-webkit-slider-runnable-track { height:4px; border-radius:2px;
     background:linear-gradient(to right, #fff var(--p, 0%), rgba(255,255,255,.35) var(--p, 0%)); }
@@ -358,6 +360,7 @@
     <div id="vbar" hidden>
       <div class="row"><span id="vtime">0:00</span><input id="vseek" type="range" min="0" max="1000" value="0" aria-label="Position"><span id="vdur">0:00</span></div>
       <div class="row">
+        <button id="speed" aria-pressed="false" aria-label="Geschwindigkeit">1×</button>
         <button id="vback" aria-label="10 Sekunden zurück">−10</button>
         <button id="vplay" aria-label="Abspielen">▶&#xFE0E;</button>
         <button id="vfwd" aria-label="10 Sekunden vor">+10</button>
