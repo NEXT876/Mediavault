@@ -94,8 +94,8 @@ async function loadLibrary(folder) {
   if (!found || data) applyTheme(data?.theme)
   scores.activate(state.lib)
   state.tiles.forEach(refreshTile)
-  // tiles drawn before the export arrived show ▶; retry those the PC has a preview for
-  state.tiles.forEach(t => { if (t.thumb.querySelector('.ph') && scores.item(t.node)?.thumb) loadTile(t) })
+  // tiles drawn before the export arrived show ▶ or the phone's own frame; retry those the PC has a preview for
+  state.tiles.forEach(t => { if (!t.pcThumb && scores.item(t.node)?.thumb) loadTile(t) })
   renderMore(); wheel.refresh()
 }
 
@@ -201,13 +201,13 @@ function placeholder(tile, symbol) {
 async function loadTile(tile) {
   const node = tile.node
   try {
-    const cached = await cachedThumb(node)
-    if (cached) return setThumb(tile, cached)
     const e = epoch()
     const name = scores.item(node)?.thumb // the PC's preview spares downloading the video
     const pc = name && await exportThumb(state.lib.dataDir, name, node).catch(() => null)
     if (e !== epoch()) return
-    if (pc) return setThumb(tile, pc)
+    if (pc) { tile.pcThumb = true; return setThumb(tile, pc) }
+    const cached = await cachedThumb(node)
+    if (cached) return setThumb(tile, cached)
     if (!showsAsImage(node.name)) return placeholder(tile, '▶')
     const blob = await getFile(node)
     if (e !== epoch()) return // logged out meanwhile: do not refill the caches
@@ -272,7 +272,7 @@ function renderGrid() {
 // ---- upload ----
 // After "Hinzufügen" iOS first copies (from iCloud, if needed) and converts videos; no code runs until it hands
 // the files over, so say so instead of showing nothing. 'cancel' hides it again where Safari supports it.
-// Uploads run one after another; files picked while one runs join the queue, each with the folder it was picked in.
+// Uploads run one after another into the library's top folder; files picked while one runs join the queue.
 const uploads = { items: [], done: 0, running: false, skipped: [], failed: [], doubles: [] }
 
 function pickFiles() {
@@ -290,12 +290,29 @@ $('pick').onchange = () => {
   const files = [...$('pick').files]
   $('pick').value = ''
   uploads.skipped.push(...files.filter(f => !mediaKind(f.name)).map(f => f.name))
-  uploads.items.push(...files.filter(f => mediaKind(f.name)).map(file => ({ file, folder: state.folder })))
+  uploads.items.push(...files.filter(f => mediaKind(f.name)).map(file => ({ file, folder: state.lib?.root ?? state.folder })))
   if (!uploads.running) runQueue()
 }
 
+// iOS halts a web app in the background: an upload cannot go on there. The screen stays on while
+// uploading, and a file cut off by leaving the app starts again once the app is back in front.
+let wake = null
+async function keepAwake() {
+  if (uploads.running && !document.hidden) wake = await navigator.wakeLock?.request('screen').catch(() => null)
+}
+document.addEventListener('visibilitychange', keepAwake)
+const inFront = () => new Promise(resolve => {
+  if (!document.hidden) return resolve()
+  document.addEventListener('visibilitychange', function back() {
+    if (document.hidden) return
+    document.removeEventListener('visibilitychange', back)
+    resolve()
+  })
+})
+
 async function runQueue() {
   uploads.running = true
+  keepAwake()
   // the whole library, not only the open folder: the same picture elsewhere counts too
   const known = knownContent(collectMedia(state.lib?.root ?? state.folder))
   const msg = $('up-msg'), prog = $('uprog')
@@ -303,7 +320,8 @@ async function runQueue() {
   msg.hidden = prog.hidden = false
   try {
     while (uploads.items.length) {
-      const { file: f, folder } = uploads.items.shift()
+      const item = uploads.items.shift()
+      const { file: f, folder } = item
       // counted anew on every update, files picked meanwhile raise the total
       const label = () => {
         const total = uploads.done + 1 + uploads.items.length
@@ -319,6 +337,11 @@ async function runQueue() {
         if (!await upload(folder, f, progress, known)) uploads.doubles.push(f.name)
       } catch (e) {
         console.error(f.name, e)
+        if ((item.tries = (item.tries ?? 0) + 1) < 3) { // most likely cut off in the background
+          await inFront()
+          uploads.items.unshift(item)
+          continue
+        }
         uploads.failed.push(f.name)
       }
       uploads.done++
@@ -326,6 +349,8 @@ async function runQueue() {
   } finally {
     prog.hidden = true
     uploads.running = false
+    wake?.release().catch(() => {})
+    wake = null
   }
   const { skipped, doubles, failed } = uploads
   const parts = []
@@ -412,7 +437,7 @@ async function openNode(node) {
     $('vprog').hidden = true
     if (el.tagName === 'VIDEO' && blob) {
       try { // a failing thumbnail must not hide the shown video
-        if (!(await cachedThumb(node))) {
+        if (!state.tiles.get(node)?.pcThumb && !(await cachedThumb(node))) { // the PC's preview stays
           const t = await makeThumb(node, blob)
           if (state.tiles.get(node)?.isConnected) setThumb(state.tiles.get(node), t)
         }

@@ -1,4 +1,3 @@
-export const UPLOAD_FOLDER = 'Vom Handy'
 export const DATA_DIR = '_MediaVault' // PC <-> phone data folder inside the library
 
 const IMAGES = ['png', 'jpg', 'jpeg', 'bmp', 'webp']

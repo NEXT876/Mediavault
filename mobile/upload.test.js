@@ -2,7 +2,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { File as MegaFile, MutableFile, encrypt } from './vendor/megajs-1.3.9.mjs'
 import { upload } from './mega.js'
-import { UPLOAD_FOLDER, fingerprint, fingerprintFile } from './logic.js'
+import { fingerprint, fingerprintFile } from './logic.js'
 
 test('fingerprintFile reads only samples and matches fingerprint', async () => {
   for (const size of [10, 5000, 300000]) {
@@ -24,11 +24,11 @@ function fakeFolder(size) {
   }
   const target = Object.create(MutableFile.prototype)
   Object.assign(target, {
-    directory: true, name: UPLOAD_FOLDER, children: [], api,
+    directory: true, name: 'goon', children: [], api,
     storage: { aes: { encryptECB() {} }, shareKeys: {}, _importFile: () => ({ nodeId: 'new', name: 'v.mov' }), emit() {} },
   })
   const cipher = () => Buffer.concat(received.sort((a, b) => a[0] - b[0]).map(([, b]) => b))
-  return { folder: { children: [target] }, cipher }
+  return { folder: target, cipher }
 }
 
 test('a large video is uploaded in pieces, byte for byte', async () => {
