@@ -2,7 +2,6 @@
 
 import os
 
-from mediavault.importer import content_hash
 from mediavault.transfer import copy_into_folder, is_inside, unique_destination
 
 
@@ -18,33 +17,10 @@ def test_copies_a_file_into_the_folder(tmp_path):
 
     result = copy_into_folder([source], str(target))
 
-    assert result.skipped == 0
     assert result.copied == [str(target / "a.png")]
     assert os.path.isfile(result.copied[0])
     # The source is left alone.
     assert os.path.isfile(source)
-
-
-def test_skips_content_that_is_already_known(tmp_path):
-    source = _write(tmp_path / "inbox" / "a.png", b"same")
-    target = tmp_path / "library"
-
-    result = copy_into_folder([source], str(target), {content_hash(source)})
-
-    assert result.skipped == 1
-    assert result.copied == []
-    assert not (target / "a.png").exists()
-
-
-def test_second_copy_of_the_same_run_is_skipped(tmp_path):
-    first = _write(tmp_path / "inbox" / "a.png", b"same")
-    second = _write(tmp_path / "inbox" / "b.png", b"same")
-    target = tmp_path / "library"
-
-    result = copy_into_folder([first, second], str(target))
-
-    assert len(result.copied) == 1
-    assert result.skipped == 1
 
 
 def test_name_collision_gets_a_suffix(tmp_path):

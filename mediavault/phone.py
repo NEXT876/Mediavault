@@ -1,18 +1,20 @@
 """Data exchange with the phone viewer through a folder inside the library.
 
-The PC writes ``_MediaVault/phone.json`` (scores, groups, wheel lists); the
-phone writes small files into ``_MediaVault/changes/`` (ratings, views) which
+The PC writes ``_MediaVault/phone.json`` (scores, groups, wheel lists) and the
+video previews into ``_MediaVault/thumbs/``, so the phone shows them without
+downloading the videos; the phone writes small files into ``_MediaVault/changes/`` (ratings, views) which
 are applied here. The folder name has no leading dot because MEGA's desktop
 sync skips dot-names by default. The event rules are the same on the phone
 (``mobile/``), so both sides compute identical scores.
 """
 
+import hashlib
 import json
 import logging
 import math
 import os
 import time
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from contextlib import suppress
 from typing import Any
 
@@ -20,14 +22,15 @@ from mediavault import volumes
 from mediavault.database import MediaDatabase
 from mediavault.jsonio import write_json_atomic
 from mediavault.models import LibraryRoot, MediaItem, MediaType
+from mediavault.scanner import DATA_DIR
 
 logger = logging.getLogger(__name__)
 
-DATA_DIR = "_MediaVault"
 EXPORT_NAME = "phone.json"
 CHANGES_DIR = "changes"
+THUMBS_DIR = "thumbs"
 MAX_APPLIED = 500
-_RATE_DELTA = {1: -10, 2: -5, 3: 0, 4: 5, 5: 10}
+RATE_DELTA = {1: -10, 2: -5, 3: 0, 4: 5, 5: 10}
 # Change files applied in memory whose export failed, by database path. Without
 # it a failed write would apply the same file again on the next sync.
 _pending: dict[str, list[str]] = {}
@@ -47,6 +50,58 @@ def _relative(entry: MediaItem, location: LibraryRoot) -> str | None:
         return None
     rel = rel.replace(os.sep, "/")
     return None if rel == ".." or rel.startswith("../") else rel
+
+
+def thumb_name(rel: str) -> str:
+    """Return the file name of a video's preview in :data:`THUMBS_DIR`."""
+    return hashlib.sha1(rel.encode("utf-8")).hexdigest() + ".webp"
+
+
+def export_thumbs(
+    db: MediaDatabase, location: LibraryRoot, thumb_file: Callable[[MediaItem], str]
+) -> None:
+    """Copy the previews of the library's videos into ``_MediaVault/thumbs/``.
+
+    Previews of videos that left the library are deleted. Never raises: a
+    missing preview only means the phone shows a placeholder.
+
+    Args:
+        db: Database whose videos are exported.
+        location: Library folder to write into.
+        thumb_file: Returns the path of an entry's preview image, or "".
+    """
+    if not location.available or not os.path.isdir(location.folder):
+        return
+    target = os.path.join(location.folder, DATA_DIR, THUMBS_DIR)
+    wanted = set()
+    try:
+        os.makedirs(target, exist_ok=True)
+        for entry in db.snapshot():
+            rel = _relative(entry, location)
+            if entry.entry_type != MediaType.VIDEO or rel is None:
+                continue
+            name = thumb_name(rel)
+            wanted.add(name)
+            dest = os.path.join(target, name)
+            # shortcut: an existing preview is never replaced; delete the folder if a video changed in place.
+            if os.path.exists(dest):
+                continue
+            try:
+                src = thumb_file(entry)
+                if src:
+                    with open(src, "rb") as f:
+                        data = f.read()
+                    with open(dest + ".tmp", "wb") as f:
+                        f.write(data)
+                    os.replace(dest + ".tmp", dest)
+            except Exception:  # One bad video must not stop the others.
+                logger.debug("Preview not exported: %s", rel, exc_info=True)
+        for name in os.listdir(target):
+            if name not in wanted:
+                with suppress(OSError):
+                    os.remove(os.path.join(target, name))
+    except OSError:
+        logger.warning("Exporting phone previews failed", exc_info=True)
 
 
 def _read_events(path: str) -> list[dict[str, Any]]:
@@ -77,14 +132,18 @@ def _read_events(path: str) -> list[dict[str, Any]]:
     return events
 
 
-def _apply(entry: MediaItem, event: dict[str, Any]) -> None:
-    """Apply one event to an entry; see the rules in the module docstring."""
+def apply_event(entry: MediaItem, event: dict[str, Any]) -> None:
+    """Apply one rating or viewing to an entry, the same way on PC and phone.
+
+    ``set`` sets the score; ``rate`` (1-5) moves it by :data:`RATE_DELTA` and
+    counts a rating and a viewing; ``view`` only counts a viewing.
+    """
     kind, at = event["kind"], event["at"]
     if kind == "set":
         entry.score = min(100, max(1, event["value"]))
         return
     if kind == "rate":
-        entry.score = min(100, max(1, entry.score + _RATE_DELTA[event["value"]]))
+        entry.score = min(100, max(1, entry.score + RATE_DELTA[event["value"]]))
         entry.rating_count += 1
     entry.watched_counter += 1
     entry.last_watched = max(entry.last_watched, at)
@@ -126,17 +185,20 @@ def apply_changes(
                 logger.warning("Could not rename %s", path, exc_info=True)
             continue
         done.append(name)
-    entries = {}
+    exact, folded = {}, {}
     for entry in db.snapshot():
         rel = _relative(entry, location)
         if rel is not None:
-            entries.setdefault(rel.lower(), entry)
+            exact.setdefault(rel, entry)
+            folded.setdefault(rel.lower(), entry)
     for event in sorted(events, key=lambda e: e["at"]):
-        entry = entries.get(event["path"].lower())
+        # Exact match first: on Linux "A.jpg" and "a.jpg" are two files.
+        path = event["path"]
+        entry = exact.get(path) or folded.get(path.lower())
         if entry is None:
-            logger.info("Phone change for unknown path dropped: %s", event["path"])
+            logger.info("Phone change for unknown path dropped: %s", path)
         else:
-            _apply(entry, event)
+            apply_event(entry, event)
     return done
 
 
@@ -161,6 +223,7 @@ def write_export(
         OSError: When the file cannot be written.
     """
     items = {}
+    thumbs = os.path.join(location.folder, DATA_DIR, THUMBS_DIR)
     for entry in db.snapshot():
         rel = _relative(entry, location)
         if rel is not None:
@@ -173,6 +236,10 @@ def write_export(
                 "last_watched": entry.last_watched,
                 "ratings": entry.rating_count,
             }
+            if entry.entry_type == MediaType.VIDEO and os.path.isfile(
+                os.path.join(thumbs, thumb_name(rel))
+            ):
+                items[rel]["thumb"] = thumb_name(rel)
     data_dir = os.path.join(location.folder, DATA_DIR)
     os.makedirs(data_dir, exist_ok=True)
     write_json_atomic(

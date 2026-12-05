@@ -41,7 +41,7 @@ from PyQt6.QtWidgets import (
     QWidget,
 )
 
-from mediavault import volumes
+from mediavault import phone, volumes
 from mediavault.ai_meta import format_ai_meta, summarize_prompts
 from mediavault.config import create_config, locate, name_in_use, save_configs
 from mediavault.database import MediaDatabase
@@ -172,7 +172,7 @@ class DetailDialog(QDialog):
                 str(rating),
                 "secondary",
                 lambda value=rating: self._apply_rating(value),
-                tooltip=f"Bewertung {rating}: Score {self._rating_delta(rating):+d}",
+                tooltip=f"Bewertung {rating}: Score {phone.RATE_DELTA[rating]:+d}",
                 cursor=True,
             )
             rating_layout.addWidget(btn)
@@ -191,11 +191,6 @@ class DetailDialog(QDialog):
         buttons.addStretch()
         buttons.addWidget(btn_close)
         layout.addLayout(buttons)
-
-    @staticmethod
-    def _rating_delta(rating: int) -> int:
-        """Return the score change for a rating: 1 → -10, 3 → 0, 5 → +10."""
-        return {1: -10, 2: -5, 3: 0, 4: 5, 5: 10}[rating]
 
     def _get_stats_text(self) -> str:
         """Format score, viewings and rating count as rich text."""
@@ -233,17 +228,14 @@ class DetailDialog(QDialog):
         self._persist_stats()
 
     def _apply_rating(self, rating: int) -> None:
-        """Apply a 1-5 rating to the score and persist it.
+        """Apply a 1-5 rating with the phone's rules and persist it.
 
-        Also increments the viewing and rating counters and sets the last viewing
-        time, which lowers the entry's weight in smart random picks.
+        Also counts a rating and a viewing and sets the last viewing time, which
+        lowers the entry's weight in smart random picks.
         """
-        self.entry.score = max(
-            1, min(100, self.entry.score + self._rating_delta(rating))
+        phone.apply_event(
+            self.entry, {"kind": "rate", "value": rating, "at": time.time()}
         )
-        self.entry.watched_counter += 1
-        self.entry.rating_count += 1
-        self.entry.last_watched = time.time()
         self._persist_stats()
 
     def _trigger_edit(self) -> None:

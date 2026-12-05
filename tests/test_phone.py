@@ -201,6 +201,18 @@ def test_case_insensitive_and_unknown_paths(tmp_path):
     assert item.score == 70
 
 
+def test_exact_case_wins_over_case_insensitive_match(tmp_path):
+    folder = str(tmp_path / "lib")
+    upper = MediaItem("A", image_path=f"{folder}/A.jpg", score=50)
+    lower = MediaItem("a", image_path=f"{folder}/a.jpg", score=50)
+    db, loc = make_library(tmp_path, upper, lower)
+    write_change(loc, "1-aaaaaaaa.json", [ev("a.jpg", "set", 1.0, 90)])
+
+    phone.apply_changes(db, loc, [])
+
+    assert (upper.score, lower.score) == (50, 90)
+
+
 def test_broken_change_file_is_renamed(tmp_path):
     folder = str(tmp_path / "lib")
     item = MediaItem("A", image_path=f"{folder}/a.jpg", score=50)
@@ -346,3 +358,45 @@ def test_sync_never_raises(tmp_path, monkeypatch):
     monkeypatch.setattr(phone, "apply_changes", boom)
 
     assert phone.sync(db, loc, "dark", {}) == 0
+
+
+def test_export_thumbs_copies_video_previews_and_drops_stale(tmp_path):
+    folder = str(tmp_path / "lib")
+    clip = MediaItem("Clip", entry_type=MediaType.VIDEO, video_link=f"{folder}/a/clip.mp4")
+    anim = MediaItem("Anim", entry_type=MediaType.VIDEO, video_link=f"{folder}/anim.gif")
+    img = MediaItem("Cat", image_path=f"{folder}/cat.jpg")
+    db, loc = make_library(tmp_path, clip, anim, img)
+    preview = tmp_path / "p.webp"
+    preview.write_bytes(b"webp")
+    thumbs = os.path.join(folder, phone.DATA_DIR, phone.THUMBS_DIR)
+    os.makedirs(thumbs)
+    stale = os.path.join(thumbs, "gone.webp")
+    open(stale, "wb").close()
+    asked = []
+
+    def thumb_file(entry):
+        asked.append(entry.title)
+        if entry.title == "Anim":
+            raise RuntimeError("broken gif")
+        return str(preview)
+
+    phone.export_thumbs(db, loc, thumb_file)
+
+    assert asked == ["Clip", "Anim"]  # only videos
+    assert sorted(os.listdir(thumbs)) == [phone.thumb_name("a/clip.mp4")]
+    phone.write_export(db, loc, "dark", {}, [])
+    items = read_export(loc)["items"]
+    assert items["a/clip.mp4"]["thumb"] == phone.thumb_name("a/clip.mp4")
+    assert "thumb" not in items["anim.gif"]
+    assert "thumb" not in items["cat.jpg"]
+
+    asked.clear()
+    phone.export_thumbs(db, loc, thumb_file)
+    assert asked == ["Anim"]  # existing previews are not made again
+
+
+def test_export_thumbs_skips_unavailable_library(tmp_path):
+    db, _ = make_library(tmp_path)
+    loc = LibraryRoot(folder=str(tmp_path / "missing"))
+    phone.export_thumbs(db, loc, lambda entry: "")
+    assert not os.path.exists(loc.folder)

@@ -124,9 +124,12 @@ Requires Python 3.10 or newer.
 
 The quickest way is the start script in the repository folder: `start.bat` on
 Windows (double-click) or `./start.sh` on Linux. The first run creates a
-virtual environment in `.venv` and installs MediaVault into it; later runs
-start the app right away. After an update that changes the dependencies,
-delete `.venv` once so the script installs them again.
+virtual environment and installs MediaVault into it; later runs start the
+app right away. After an update that changes the dependencies, delete the
+environment once so the script installs it again. It is
+`%LOCALAPPDATA%\MediaVault\venv` on Windows (outside the project, because
+Windows may block programs inside `Documents` from writing files) and
+`.venv` on Linux.
 
 To set it up by hand instead:
 
@@ -231,6 +234,11 @@ lists and groups, and upload photos and videos into a `Vom Handy` subfolder.
   then deletes. Ratings from phone and PC therefore never overwrite each other.
 - Only files MediaVault already knows show a score on the phone; a photo
   uploaded from the phone can be rated after the next MediaVault start.
+- MediaVault also puts the previews of the library's videos into
+  `_MediaVault/thumbs/`, so the phone shows them without downloading the
+  videos. A video MediaVault does not know yet shows ▶ until it was opened
+  once or MediaVault started again.
+- GIFs count as videos, on the PC and on the phone.
 
 ## Project structure
 

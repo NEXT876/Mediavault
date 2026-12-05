@@ -5,7 +5,8 @@ The sidebar is purely presentational: every button emits a signal that
 state back through the ``set_*`` methods (current page, stick status, sync
 time, download count, theme). Sections that do not fit the active config
 are hidden by :meth:`Sidebar.set_mode`: AI configs have no videos page and
-no web import, but get the analysis and folder sync buttons.
+no web import, but get the analysis button; every config with a folder gets
+the folder sync button.
 """
 
 from PyQt6.QtCore import Qt, pyqtSignal
@@ -127,7 +128,9 @@ class Sidebar(QWidget):
         self._btn_sync = self._add(
             layout, "🔄  Ordner synchronisieren", self.sync_requested
         )
-        self._btn_sync.setToolTip("Ordner jetzt nach neuen Bildern durchsuchen")
+        self._btn_sync.setToolTip(
+            "Ordner jetzt nach neuen Dateien durchsuchen, z. B. vom Handy hochgeladene"
+        )
         self._lbl_last_sync = _hint_label()
         layout.addWidget(self._lbl_last_sync)
 
@@ -191,14 +194,13 @@ class Sidebar(QWidget):
 
         Args:
             ai: True for AI configs: hides videos and web import, shows analysis.
-            has_folder: True when the config has a folder; enables folder sync
-                (AI configs only).
+            has_folder: True when the config has a folder; shows folder sync.
         """
         self._view_buttons[MediaType.VIDEO].setVisible(not ai)
         for widget in self._ai_widgets:
             widget.setVisible(ai)
-        self._btn_sync.setVisible(ai and has_folder)
-        self._lbl_last_sync.setVisible(ai and has_folder)
+        self._btn_sync.setVisible(has_folder)
+        self._lbl_last_sync.setVisible(has_folder)
         self._ai = ai
         self._update_online_section()
 

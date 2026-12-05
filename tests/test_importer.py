@@ -361,3 +361,25 @@ def test_import_holds_lock_against_concurrent_add(tmp_path):
     worker.join(3)
 
     assert len(db.entries) == 1
+
+
+def test_legacy_video_with_preview_image_is_a_duplicate(tmp_path):
+    # Duplicate checks must use the video itself, not its preview image.
+    video = tmp_path / "clip.mp4"
+    video.write_bytes(b"video bytes")
+    preview = tmp_path / "clip.png"
+    preview.write_bytes(b"preview bytes")
+    db = _db(tmp_path)
+    db.entries.append(
+        MediaItem(
+            "clip", image_path=str(preview), entry_type="Videos", video_link=str(video)
+        )
+    )
+
+    result = import_paths(
+        db, [str(video)], type_str="Videos", group="", mode=MODE_NORMAL
+    )
+
+    assert result.added == 0
+    assert result.duplicates == 1
+    assert db.entries[0].content_hash == content_hash(str(video))

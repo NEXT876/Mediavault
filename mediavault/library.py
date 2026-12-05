@@ -17,8 +17,8 @@ from collections.abc import Iterable
 from mediavault.database import MediaDatabase
 from mediavault.importer import import_paths
 from mediavault.models import MODE_AI, ImportResult, LibraryRoot, MediaItem, MediaType
-from mediavault.scanner import IMAGE_EXTS, VIDEO_EXTS, find_new_media
-from mediavault.volumes import path_key
+from mediavault.scanner import DATA_DIR, IMAGE_EXTS, VIDEO_EXTS, find_new_media
+from mediavault.volumes import absolute_path, path_key
 
 ALL_GROUPS = "Alle Gruppen"
 
@@ -185,7 +185,23 @@ def scan(db: MediaDatabase, mode: str, location: LibraryRoot) -> ImportResult:
     """
     if not location.available or not os.path.isdir(location.folder):
         return ImportResult()
+    _drop_data_dir_entries(db, location)
     return index_files(db, find_unindexed(db, mode, location), mode, location)
+
+
+def _drop_data_dir_entries(db: MediaDatabase, location: LibraryRoot) -> None:
+    """Remove entries an older scan imported from the phone's data folder.
+
+    Those files are the exported video previews, not media; the files stay.
+    """
+    data_dir = os.path.normcase(os.path.join(os.path.abspath(location.folder), DATA_DIR))
+    stale = []
+    for entry in db.snapshot():
+        path = absolute_path(entry.file_path, location.volume)
+        if path and os.path.normcase(os.path.abspath(path)).startswith(data_dir + os.sep):
+            stale.append(entry)
+    if stale:
+        db.delete_multiple(stale)
 
 
 def not_indexed(

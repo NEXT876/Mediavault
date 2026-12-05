@@ -93,7 +93,6 @@ def main() -> None:
     def _scan_after_show() -> None:
         """Index the config folder and fill the grid once the window is visible."""
         window.auto_scan_folder()
-        window.refresh_data()
 
     # Keep the splash visible for at least 1.2 s so it does not just flash.
     def _show_main() -> None:

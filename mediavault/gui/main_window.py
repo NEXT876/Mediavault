@@ -62,10 +62,12 @@ from mediavault.gui.sidebar import DOWNLOADS, WHEEL, Sidebar
 from mediavault.gui.stick_banner import StickBanner
 from mediavault.gui.stick_dialog import StickDialog
 from mediavault.gui.theme import ThemeManager
+from mediavault.gui.thumbnails import thumbnail_file
 from mediavault.gui.widgets import button
+from mediavault.gui.worker import Worker, run_with_progress
 from mediavault.importer import find_duplicate, import_paths
 from mediavault.library import ALL_GROUPS, SORT_MODES
-from mediavault.models import LibraryRoot, MediaItem, MediaType
+from mediavault.models import ImportResult, LibraryRoot, MediaItem, MediaType
 from mediavault.plugins import discover_plugins, migrate_settings
 from mediavault.transfer import copy_into_folder
 
@@ -162,9 +164,7 @@ class MainWindow(QMainWindow):
         self.sidebar.analysis_requested.connect(
             lambda: AnalysisDialog(self, self.db).exec()
         )
-        self.sidebar.sync_requested.connect(
-            lambda: self.folder_sync.start(self.db, self.config.mode, self._locate())
-        )
+        self.sidebar.sync_requested.connect(self._sync_folder)
         self.sidebar.plugin_requested.connect(self._start_plugin_import)
         self.sidebar.wheel_requested.connect(self._show_wheel)
         self.sidebar.config_requested.connect(self._switch_config)
@@ -430,7 +430,6 @@ class MainWindow(QMainWindow):
         self.inp_search.blockSignals(False)
         self._apply_config_ui()
         self.auto_scan_folder()
-        self.refresh_data()
 
     def _apply_config_ui(self) -> None:
         """Fit the controls to the config and open a page that has entries.
@@ -503,7 +502,6 @@ class MainWindow(QMainWindow):
             # on another machine picked up.
             self.grid.forget_missing()
             self.auto_scan_folder()
-            self.refresh_data()
 
     def _library_ready(self) -> bool:
         """Return False and warn when the config's stick is not connected."""
@@ -516,18 +514,87 @@ class MainWindow(QMainWindow):
             return False
         return True
 
-    def auto_scan_folder(self) -> None:
-        """Index new files of the config folder, except in AI mode.
+    def _sync_folder(self) -> None:
+        """Sync the config folder on request.
 
-        AI mode extracts metadata from every file, so it only syncs when the
-        user asks for it. An unplugged volume simply yields no new entries:
-        the database already holds the references from the first run. Also
-        exchanges data with the phone viewer (:mod:`mediavault.phone`).
+        AI configs show the found files and import after confirmation; other
+        configs run the same scan as at start (e.g. for files uploaded from
+        the phone) and report how many files were added.
+        """
+        if self.config.is_ai:
+            self.folder_sync.start(self.db, self.config.mode, self._locate())
+        elif not self._locate().available:
+            QMessageBox.warning(
+                self, "Ordner synchronisieren", "Der Ordner ist nicht erreichbar."
+            )
+        else:
+            self.auto_scan_folder(report=True)
+
+    def auto_scan_folder(self, report: bool = False) -> None:
+        """Index new files of the config folder in the background, except in AI mode.
+
+        Hashing thousands of new files on a stick or an rclone mount takes
+        minutes, so the scan runs in a worker behind a busy dialog. AI mode
+        extracts metadata from every file, so it only syncs when the user asks
+        for it. An unplugged volume simply yields no new entries: the database
+        already holds the references from the first run. The worker also
+        exports the video previews for the phone; afterwards the data is
+        exchanged with the phone viewer (:mod:`mediavault.phone`) and the grid
+        refreshed; callers must not refresh before, because the grid would
+        read the database while the worker writes to it.
+
+        Args:
+            report: Show a summary afterwards and record the sync time, for the
+                sync button.
         """
         location = self._locate()
-        if not self.config.is_ai:
-            library.scan(self.db, self.config.mode, location)
+        if not location.available:
+            self._sync_phone(location)
+            self.refresh_data()
+            return
+        db, mode, scan = self.db, self.config.mode, not self.config.is_ai
+        scope = self.config.volume_uuid
+
+        def work() -> ImportResult | None:
+            """Scan the folder, then export the video previews for the phone."""
+            result = library.scan(db, mode, location) if scan else None
+            phone.export_thumbs(
+                db, location, lambda e: thumbnail_file(e, location.volume, scope)
+            )
+            return result
+
+        run_with_progress(
+            self,
+            "Durchsuche Ordner nach neuen Dateien …",
+            work,
+            lambda worker: self._on_auto_scanned(worker, db, location, report),
+        )
+
+    def _on_auto_scanned(
+        self,
+        worker: Worker,
+        db: MediaDatabase,
+        location: LibraryRoot,
+        report: bool = False,
+    ) -> None:
+        """Sync the phone and refresh the grid once the background scan is done."""
+        if worker.error is not None:
+            logger.warning("Folder scan failed", exc_info=worker.error)
+        if db is not self.db:
+            return
         self._sync_phone(location)
+        self.refresh_data()
+        if not report:
+            return
+        title = "Ordner synchronisieren"
+        if worker.error is not None:
+            QMessageBox.warning(self, title, f"Fehler beim Durchsuchen: {worker.error}")
+            return
+        self._on_folder_synced(False)
+        result = worker.result
+        QMessageBox.information(
+            self, title, f"{result.added} neu, {result.duplicates} Duplikate"
+        )
 
     def _sync_phone(self, location: LibraryRoot) -> None:
         """Import the phone's changes and refresh its export."""
@@ -727,15 +794,12 @@ class MainWindow(QMainWindow):
 
         Returns:
             The stored path (the copy, or the original path), or None when the
-            copy failed or the same content is already in the database.
+            copy failed. Callers check for duplicates before.
         """
         target = self._locate().folder
         if not target:
             return path
-        known = {
-            entry.content_hash for entry in self.db.snapshot() if entry.content_hash
-        }
-        result = copy_into_folder([path], target, known)
+        result = copy_into_folder([path], target)
         return result.copied[0] if result.copied else None
 
     def _create_single(self, media_type: MediaType) -> None:

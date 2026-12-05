@@ -142,6 +142,18 @@ def load_thumbnail(
     return preview
 
 
+def thumbnail_file(entry: MediaItem, root: str = "", scope: str = "") -> str:
+    """Return the cached preview file of an entry, rendering it first if needed.
+
+    Returns:
+        The WebP path, or an empty string when no preview can be made.
+    """
+    path = cache_path(entry, scope)
+    if path and not os.path.isfile(path):
+        load_thumbnail(entry, root, scope)
+    return path if path and os.path.isfile(path) else ""
+
+
 def load_thumbnails(
     entries: list[MediaItem], root: str = "", scope: str = ""
 ) -> dict[str, QImage | None]:

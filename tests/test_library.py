@@ -60,6 +60,26 @@ def test_scan_stores_stick_paths_relative(tmp_path):
     assert library.scan(db, MODE_NORMAL, location).added == 0
 
 
+def test_scan_skips_the_phone_data_folder_and_drops_its_old_entries(tmp_path):
+    lib = tmp_path / "lib"
+    _touch(lib / "a.png", b"a")
+    _touch(lib / "anim.gif", b"g")
+    preview = _touch(lib / "_MediaVault" / "thumbs" / "p.webp", b"p")
+    _touch(lib / "sub" / "_MediaVault" / "q.webp", b"q")
+    db = MediaDatabase(str(tmp_path / "db.json"))
+    db.entries.append(MediaItem("old preview", image_path=preview))
+    location = LibraryRoot(folder=str(lib))
+
+    result = library.scan(db, MODE_NORMAL, location)
+
+    assert result.added == 2
+    assert sorted((e.title, e.entry_type) for e in db.entries) == [
+        ("a", MediaType.IMAGE),
+        ("anim", MediaType.VIDEO),
+    ]
+    assert (lib / "_MediaVault" / "thumbs" / "p.webp").exists()
+
+
 def test_scan_does_nothing_while_the_stick_is_unplugged(tmp_path):
     db = MediaDatabase(str(tmp_path / "db.json"))
 

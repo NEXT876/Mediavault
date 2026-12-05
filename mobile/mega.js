@@ -1,5 +1,6 @@
-import { Storage } from 'https://cdn.jsdelivr.net/npm/megajs@1.3.9/dist/main.browser-es.mjs'
-import { DATA_DIR, UPLOAD_FOLDER, mediaKind, mimeType, uniqueName } from './logic.js'
+// megajs 1.3.9 is vendored (mobile/vendor): the MEGA session must not depend on code a CDN serves at runtime.
+import { Storage } from './vendor/megajs-1.3.9.mjs'
+import { DATA_DIR, UPLOAD_FOLDER, fingerprint, mimeType, showsAsImage, uniqueName } from './logic.js'
 
 const THUMB_EDGE = 300
 let persisted = false
@@ -87,7 +88,7 @@ export async function getFile(node, onProgress, signal) {
 export const cachedThumb = node => cacheGet('mv-thumbs', './t/' + node.nodeId)
 
 async function drawable(node, blob) {
-  if (mediaKind(node.name) === 'image') {
+  if (showsAsImage(node.name)) {
     const bmp = await createImageBitmap(blob)
     return { source: bmp, w: bmp.width, h: bmp.height, done: () => bmp.close?.() }
   }
@@ -146,7 +147,10 @@ export async function upload(folder, file, onProgress) {
   const taken = new Set((target.children ?? []).map(n => n.name.toLowerCase()))
   const name = uniqueName(file.name, taken)
   // shortcut: the whole file is read into memory (~2x its size); stream the upload only if large videos crash.
-  const up = target.upload({ name, size: file.size }, new Uint8Array(await file.arrayBuffer()))
+  const bytes = new Uint8Array(await file.arrayBuffer())
+  // without the fingerprint the MEGA desktop app never syncs the file down to the PC
+  const attributes = { c: fingerprint(bytes, (file.lastModified || Date.now()) / 1000) }
+  const up = target.upload({ name, size: file.size, attributes }, bytes)
   up.on?.('progress', p => onProgress?.(p.bytesUploaded, p.bytesTotal))
   // a failed transfer emits 'error' on the stream; without a listener it would throw and never settle up.complete
   const node = await new Promise((res, rej) => { up.on?.('error', rej); up.complete.then(res, rej) })
@@ -170,6 +174,16 @@ export function findLibrary(folder) {
   return null
 }
 
+// The PC's preview of a video (`name` from its export item) in _MediaVault/thumbs; null when MEGA has not synced it.
+export async function exportThumb(dataDir, name, node) {
+  const gen = generation
+  const file = childDir(dataDir, 'thumbs')?.children?.find(n => !n.directory && n.name === name)
+  if (!file) return null
+  const thumb = new Blob([await file.downloadBuffer({})], { type: 'image/webp' })
+  await cachePut('mv-thumbs', './t/' + node.nodeId, thumb, gen)
+  return thumb
+}
+
 export async function loadExport(exportNode) {
   try {
     return JSON.parse(new TextDecoder().decode(await exportNode.downloadBuffer({})))
@@ -189,7 +203,7 @@ export function newChangeName() {
 export async function uploadChanges(dataDir, events, name = newChangeName()) {
   const dir = childDir(dataDir, CHANGES_DIR) ?? await dataDir.mkdir(CHANGES_DIR)
   const body = new TextEncoder().encode(JSON.stringify({ version: 1, events: events }))
-  const up = dir.upload({ name, size: body.length }, body)
+  const up = dir.upload({ name, size: body.length, attributes: { c: fingerprint(body, Date.now() / 1000) } }, body)
   await new Promise((res, rej) => { up.on?.('error', rej); up.complete.then(res, rej) })
   return name
 }
