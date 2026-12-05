@@ -558,6 +558,8 @@ class MainWindow(QMainWindow):
         def work() -> ImportResult | None:
             """Scan the folder, then export the video previews for the phone."""
             result = library.scan(db, mode, location) if scan else None
+            if not scan:  # AI configs only import on request, but drop deleted files
+                library.drop_vanished(db, location)
             phone.export_thumbs(
                 db, location, lambda e: thumbnail_file(e, location.volume, scope)
             )

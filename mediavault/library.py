@@ -188,13 +188,13 @@ def scan(db: MediaDatabase, mode: str, location: LibraryRoot) -> ImportResult:
     """
     if not location.available or not os.path.isdir(location.folder):
         return ImportResult()
-    removed = _drop_vanished(db, location)
+    removed = drop_vanished(db, location)
     result = index_files(db, find_unindexed(db, mode, location), mode, location)
     result.removed = removed
     return result
 
 
-def _drop_vanished(db: MediaDatabase, location: LibraryRoot) -> int:
+def drop_vanished(db: MediaDatabase, location: LibraryRoot) -> int:
     """Remove entries of the library folder whose file no longer exists.
 
     Also removes entries an older scan imported from :data:`SKIP_DIRS` (the
@@ -205,6 +205,8 @@ def _drop_vanished(db: MediaDatabase, location: LibraryRoot) -> int:
     Returns:
         Number of entries removed because their file was missing.
     """
+    if not location.available or not os.path.isdir(location.folder):
+        return 0
     folder = os.path.normcase(os.path.abspath(location.folder))
     skip = {os.path.normcase(name) for name in SKIP_DIRS}
     present, skipped, missing = 0, [], []

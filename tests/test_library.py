@@ -142,3 +142,12 @@ def test_file_filter_lists_every_known_extension():
 
     assert image_filter.startswith("Bilder (") and "*.png" in image_filter
     assert video_filter.startswith("Videos (") and "*.m4v" in video_filter
+
+
+def test_drop_vanished_ignores_a_missing_folder(tmp_path):
+    db = MediaDatabase(str(tmp_path / "db.json"))
+    db.entries.append(MediaItem("a", image_path=str(tmp_path / "lib" / "a.png")))
+
+    assert library.drop_vanished(db, LibraryRoot(folder=str(tmp_path / "lib"))) == 0
+    assert library.drop_vanished(db, LibraryRoot(folder="")) == 0
+    assert len(db.entries) == 1
