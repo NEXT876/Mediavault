@@ -149,7 +149,7 @@ $('s-lib').onclick = e => {
   const { page, action, random } = e.target.closest('[data-page], [data-action], [data-random]')?.dataset ?? {}
   if (page) showPage(page)
   else if (random) startRandom(random)
-  else if (action === 'upload') $('pick').click()
+  else if (action === 'upload') pickFiles()
   else if (action === 'folder') showFolders()
   else if (action === 'logout') doLogout()
 }
@@ -267,10 +267,21 @@ function renderGrid() {
 }
 
 // ---- upload ----
+// After "Hinzufügen" iOS first copies (from iCloud, if needed) and converts videos; no code runs until it hands
+// the files over, so say so instead of showing nothing. 'cancel' hides it again where Safari supports it.
+function pickFiles() {
+  const msg = $('up-msg')
+  msg.textContent = 'Das iPhone bereitet die Auswahl vor … bei Videos kann das eine Weile dauern.'
+  msg.classList.remove('err')
+  msg.hidden = false
+  $('pick').click()
+}
+$('pick').oncancel = () => { $('up-msg').hidden = true }
+
 $('pick').onchange = async () => {
   const files = [...$('pick').files]
   $('pick').value = ''
-  if (!files.length) return
+  if (!files.length) { $('up-msg').hidden = true; return }
   const ok = files.filter(f => mediaKind(f.name))
   const skipped = files.filter(f => !mediaKind(f.name)).map(f => f.name)
   const failed = [], doubles = []
@@ -282,10 +293,15 @@ $('pick').onchange = async () => {
   msg.hidden = prog.hidden = false
   try {
     for (const [i, f] of ok.entries()) {
-      msg.textContent = `Lade hoch ${i + 1}/${ok.length} …`
+      const label = `${ok.length > 1 ? `${i + 1}/${ok.length}: ` : ''}${f.name} (${Math.round(f.size / 1e6)} MB)`
+      msg.textContent = `Lese ${label} …`
       prog.value = 0
+      const progress = (l, t) => {
+        prog.value = t ? l / t : 0
+        msg.textContent = `Lade hoch ${label} – ${Math.round(prog.value * 100)} %`
+      }
       try {
-        if (!await upload(state.folder, f, (l, t) => { prog.value = t ? l / t : 0 }, known)) doubles.push(f.name)
+        if (!await upload(state.folder, f, progress, known)) doubles.push(f.name)
       } catch (e) {
         console.error(f.name, e)
         failed.push(f.name)

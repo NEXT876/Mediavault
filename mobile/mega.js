@@ -173,9 +173,14 @@ export async function upload(folder, file, onProgress, known = new Set()) {
   up.on?.('progress', p => onProgress?.(p.bytesUploaded, p.bytesTotal))
   // a failed transfer emits 'error' on the stream; without a listener it would throw and never settle up.complete
   const node = await new Promise((res, rej) => { up.on?.('error', rej); up.complete.then(res, rej) })
-  await cachePut('mv-files', './f/' + node.nodeId, new Blob([file], { type: mimeType(name) }), gen)
   known.add(key)
-  await makeThumb(node, file).catch(() => {}) // a failed thumbnail must not fail a finished upload
+  const keep = async () => {
+    await cachePut('mv-files', './f/' + node.nodeId, new Blob([file], { type: mimeType(name) }), gen)
+    await makeThumb(node, file).catch(() => {}) // a failed thumbnail must not fail a finished upload
+  }
+  // a video's copy and preview take seconds: do them after reporting the upload as done
+  if (showsAsImage(name)) await keep()
+  else keep().catch(() => {})
   return node
 }
 
