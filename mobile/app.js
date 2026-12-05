@@ -269,48 +269,62 @@ function renderGrid() {
 // ---- upload ----
 // After "Hinzufügen" iOS first copies (from iCloud, if needed) and converts videos; no code runs until it hands
 // the files over, so say so instead of showing nothing. 'cancel' hides it again where Safari supports it.
+// Uploads run one after another; files picked while one runs join the queue, each with the folder it was picked in.
+const uploads = { items: [], done: 0, running: false, skipped: [], failed: [], doubles: [] }
+
 function pickFiles() {
-  const msg = $('up-msg')
-  msg.textContent = 'Das iPhone bereitet die Auswahl vor … bei Videos kann das eine Weile dauern.'
-  msg.classList.remove('err')
-  msg.hidden = false
+  if (!uploads.running) {
+    const msg = $('up-msg')
+    msg.textContent = 'Das iPhone bereitet die Auswahl vor … bei Videos kann das eine Weile dauern.'
+    msg.classList.remove('err')
+    msg.hidden = false
+  }
   $('pick').click()
 }
-$('pick').oncancel = () => { $('up-msg').hidden = true }
+$('pick').oncancel = () => { if (!uploads.running) $('up-msg').hidden = true }
 
-$('pick').onchange = async () => {
+$('pick').onchange = () => {
   const files = [...$('pick').files]
   $('pick').value = ''
-  if (!files.length) { $('up-msg').hidden = true; return }
-  const ok = files.filter(f => mediaKind(f.name))
-  const skipped = files.filter(f => !mediaKind(f.name)).map(f => f.name)
-  const failed = [], doubles = []
+  uploads.skipped.push(...files.filter(f => !mediaKind(f.name)).map(f => f.name))
+  uploads.items.push(...files.filter(f => mediaKind(f.name)).map(file => ({ file, folder: state.folder })))
+  if (!uploads.running) runQueue()
+}
+
+async function runQueue() {
+  uploads.running = true
   // the whole library, not only the open folder: the same picture elsewhere counts too
   const known = knownContent(collectMedia(state.lib?.root ?? state.folder))
   const msg = $('up-msg'), prog = $('uprog')
-  const ups = document.querySelectorAll('[data-action="upload"]')
-  ups.forEach(b => { b.disabled = true })
+  msg.classList.remove('err')
   msg.hidden = prog.hidden = false
   try {
-    for (const [i, f] of ok.entries()) {
-      const label = `${ok.length > 1 ? `${i + 1}/${ok.length}: ` : ''}${f.name} (${Math.round(f.size / 1e6)} MB)`
-      msg.textContent = `Lese ${label} …`
+    while (uploads.items.length) {
+      const { file: f, folder } = uploads.items.shift()
+      // counted anew on every update, files picked meanwhile raise the total
+      const label = () => {
+        const total = uploads.done + 1 + uploads.items.length
+        return `${total > 1 ? `${uploads.done + 1}/${total}: ` : ''}${f.name} (${Math.round(f.size / 1e6)} MB)`
+      }
+      msg.textContent = `Lese ${label()} …`
       prog.value = 0
       const progress = (l, t) => {
         prog.value = t ? l / t : 0
-        msg.textContent = `Lade hoch ${label} – ${Math.round(prog.value * 100)} %`
+        msg.textContent = `Lade hoch ${label()} – ${Math.round(prog.value * 100)} %`
       }
       try {
-        if (!await upload(state.folder, f, progress, known)) doubles.push(f.name)
+        if (!await upload(folder, f, progress, known)) uploads.doubles.push(f.name)
       } catch (e) {
         console.error(f.name, e)
-        failed.push(f.name)
+        uploads.failed.push(f.name)
       }
+      uploads.done++
     }
   } finally {
     prog.hidden = true
-    ups.forEach(b => { b.disabled = false })
+    uploads.running = false
   }
+  const { skipped, doubles, failed } = uploads
   const parts = []
   if (skipped.length) parts.push(`Übersprungen (Format kennt MediaVault nicht): ${skipped.join(', ')}`)
   if (doubles.length) parts.push(`Schon vorhanden, nicht hochgeladen: ${doubles.join(', ')}`)
@@ -318,6 +332,7 @@ $('pick').onchange = async () => {
   msg.textContent = parts.join('. ')
   msg.hidden = !parts.length
   msg.classList.toggle('err', failed.length > 0)
+  Object.assign(uploads, { done: 0, skipped: [], failed: [], doubles: [] })
   renderGrid()
 }
 

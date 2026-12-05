@@ -13,7 +13,7 @@ from collections.abc import Iterable
 
 from PyQt6.QtCore import QEvent, QObject, QPoint, Qt, QTimer, pyqtSignal
 from PyQt6.QtGui import QPixmap, QResizeEvent
-from PyQt6.QtWidgets import QGridLayout, QLabel, QScrollArea, QWidget
+from PyQt6.QtWidgets import QApplication, QGridLayout, QLabel, QScrollArea, QWidget
 
 from mediavault.gui.selection import RubberBandSelector
 from mediavault.gui.thumbnails import load_thumbnail, load_thumbnails
@@ -137,6 +137,11 @@ class CardGrid(QScrollArea):
         """
         self.cancel_drag()
         self._root, self._scope = root, scope
+        focused = QApplication.focusWidget()
+        if focused is not None and self.widget().isAncestorOf(focused):
+            # Hiding a focused card hands the focus to the next card, and the
+            # scroll area scrolls to it, often to the very bottom.
+            self.setFocus()
         for card in self.cards:
             card.hide()
             card.setParent(None)
@@ -232,6 +237,9 @@ class CardGrid(QScrollArea):
         Remembers the selection before the click, so a following double click can
         fully undo the toggle caused by its first click.
         """
+        # The press started a rubber band; a click without dragging ends it, so
+        # Escape clears the selection instead of undoing this click.
+        self.cancel_drag()
         # Snapshot before changing anything: a following double click can then
         # fully undo the toggle caused by the first click.
         self._press_snapshot = set(self.selected)
