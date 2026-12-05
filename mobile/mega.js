@@ -95,7 +95,7 @@ export async function trash(node) {
   if (i >= 0) parent.children.splice(i, 1)
   node.parent = bin
   bin?.children?.push(node)
-  for (const [name, key] of [['mv-files', './f/'], ['mv-thumbs', './t/']]) {
+  for (const [name, key] of [['mv-files', './f/'], ['mv-thumbs', './t/'], ['mv-thumbs', './p/']]) {
     await caches.open(name).then(c => c.delete(key + node.nodeId)).catch(() => {})
   }
 }
@@ -201,12 +201,16 @@ export function findLibrary(folder) {
 }
 
 // The PC's preview of a video (`name` from its export item) in _MediaVault/thumbs; null when MEGA has not synced it.
+// The PC's preview of a video, cached apart from the phone's own (./t/), so it wins over a black or
+// broken frame the phone grabbed itself.
 export async function exportThumb(dataDir, name, node) {
   const gen = generation
+  const cached = await cacheGet('mv-thumbs', './p/' + node.nodeId)
+  if (cached) return cached
   const file = childDir(dataDir, 'thumbs')?.children?.find(n => !n.directory && n.name === name)
   if (!file) return null
   const thumb = new Blob([await file.downloadBuffer({})], { type: 'image/webp' })
-  await cachePut('mv-thumbs', './t/' + node.nodeId, thumb, gen)
+  await cachePut('mv-thumbs', './p/' + node.nodeId, thumb, gen)
   return thumb
 }
 
