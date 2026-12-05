@@ -1,6 +1,6 @@
 // megajs 1.3.9 is vendored (mobile/vendor): the MEGA session must not depend on code a CDN serves at runtime.
 import { Storage } from './vendor/megajs-1.3.9.mjs'
-import { DATA_DIR, UPLOAD_FOLDER, contentKey, fingerprint, fingerprintFile, mimeType, parseRange, showsAsImage, uniqueName } from './logic.js'
+import { DATA_DIR, contentKey, fingerprint, fingerprintFile, mimeType, videoKey, parseRange, showsAsImage, uniqueName } from './logic.js'
 
 const THUMB_EDGE = 300
 let persisted = false
@@ -95,7 +95,7 @@ export async function trash(node) {
   if (i >= 0) parent.children.splice(i, 1)
   node.parent = bin
   bin?.children?.push(node)
-  for (const [name, key] of [['mv-files', './f/'], ['mv-thumbs', './t/']]) {
+  for (const [name, key] of [['mv-files', './f/'], ['mv-thumbs', './t/'], ['mv-thumbs', './p/']]) {
     await caches.open(name).then(c => c.delete(key + node.nodeId)).catch(() => {})
   }
 }
@@ -155,25 +155,23 @@ export async function makeThumb(node, blob) {
   }
 }
 
-// Uploads into folder/Vom Handy. Returns null without uploading when `known` (a Set of contentKey) already
-// holds the file's content; otherwise the new node, whose content is then added to `known`.
+// Uploads into `folder`. Returns null without uploading when `known` (from knownContent) already
+// holds the file's content or, for a video, its name and recording time; otherwise the new node, added to `known`.
 export async function upload(folder, file, onProgress, known = new Set()) {
   const gen = generation
   // without the fingerprint the MEGA desktop app never syncs the file down to the PC
   const attributes = { c: await fingerprintFile(file, (file.lastModified || Date.now()) / 1000) }
-  const key = contentKey(attributes.c, file.size)
-  if (known.has(key)) return null
-  const children = folder.children ?? []
-  const target = children.find(n => n.directory && n.name === UPLOAD_FOLDER) ?? await folder.mkdir(UPLOAD_FOLDER)
-  const taken = new Set((target.children ?? []).map(n => n.name.toLowerCase()))
+  const keys = [contentKey(attributes.c, file.size), videoKey(file.name, (file.lastModified || 0) / 1000)].filter(Boolean)
+  if (keys.some(k => known.has(k))) return null
+  const taken = new Set((folder.children ?? []).map(n => n.name.toLowerCase()))
   const name = uniqueName(file.name, taken)
-  const up = target.upload({ name, size: file.size, attributes })
+  const up = folder.upload({ name, size: file.size, attributes })
   up.on?.('progress', p => onProgress?.(p.bytesUploaded, p.bytesTotal))
   // a failed transfer emits 'error' on the stream; without a listener it would throw and never settle up.complete
   const done = new Promise((res, rej) => { up.on?.('error', rej); up.complete.then(res, rej) })
   await Promise.race([writeChunks(up, file), done])
   const node = await done
-  known.add(key)
+  keys.forEach(k => known.add(k))
   const keep = async () => {
     await cachePut('mv-files', './f/' + node.nodeId, new Blob([file], { type: mimeType(name) }), gen)
     await makeThumb(node, file).catch(() => {}) // a failed thumbnail must not fail a finished upload
@@ -201,12 +199,16 @@ export function findLibrary(folder) {
 }
 
 // The PC's preview of a video (`name` from its export item) in _MediaVault/thumbs; null when MEGA has not synced it.
+// The PC's preview of a video, cached apart from the phone's own (./t/), so it wins over a black or
+// broken frame the phone grabbed itself.
 export async function exportThumb(dataDir, name, node) {
   const gen = generation
+  const cached = await cacheGet('mv-thumbs', './p/' + node.nodeId)
+  if (cached) return cached
   const file = childDir(dataDir, 'thumbs')?.children?.find(n => !n.directory && n.name === name)
   if (!file) return null
   const thumb = new Blob([await file.downloadBuffer({})], { type: 'image/webp' })
-  await cachePut('mv-thumbs', './t/' + node.nodeId, thumb, gen)
+  await cachePut('mv-thumbs', './p/' + node.nodeId, thumb, gen)
   return thumb
 }
 

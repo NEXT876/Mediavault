@@ -209,7 +209,7 @@ An installable web app for iPhone and iPad in the look of the desktop app:
 browse a library's images and videos, open them fullscreen, see and set
 scores (rating 1–5 or an exact score), pick at random (Normal, Smart, Alles,
 Alles Smart, Aus Gruppen), spin the wheel of fortune with the saved wheel
-lists and groups, upload photos and videos into a `Vom Handy` subfolder, and
+lists and groups, upload photos and videos into the top folder of the library, and
 delete them (🗑 in the viewer: into MEGA's rubbish bin, then removed on the PC
 and from MediaVault at its next scan).
 

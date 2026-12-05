@@ -1,4 +1,3 @@
-export const UPLOAD_FOLDER = 'Vom Handy'
 export const DATA_DIR = '_MediaVault' // PC <-> phone data folder inside the library
 
 const IMAGES = ['png', 'jpg', 'jpeg', 'bmp', 'webp']
@@ -228,5 +227,24 @@ function fingerprintOf(size, read, mtime) {
 // shortcut: big files are compared by 4 KB of samples (as MEGA does); a full hash would need the whole download.
 export const contentKey = (fp, size) => (typeof fp === 'string' && fp.length >= 22 ? `${size}:${fp.slice(0, 21)}` : '')
 
-// contentKey of every file in `nodes` that carries a fingerprint (PC uploads and phone uploads since the fix)
-export const knownContent = nodes => new Set(nodes.map(n => contentKey(n.attributes?.c, n.size)).filter(Boolean))
+// iOS hands out a picked video sometimes as the original, sometimes converted, so its bytes differ from pick to
+// pick; its name and recording time (the file date) stay. A video's identity: the name without the '-2' a
+// taken name got, and that time in seconds. '' without a usable time.
+export function videoKey(name, mtime) {
+  if (!name || mediaKind(name) !== 'video' || !(mtime > 0)) return ''
+  return `${name.replace(/\.[^.]*$/, '').replace(/-\d+$/, '').toLowerCase()}|${Math.floor(mtime)}`
+}
+
+// The modification time stored in a MEGA fingerprint (after the 16 checksum bytes: count, then little-endian bytes).
+export function fingerprintTime(fp) {
+  if (typeof fp !== 'string' || fp.length < 23) return 0
+  const bytes = Uint8Array.from(atob(fp.replace(/-/g, '+').replace(/_/g, '/')), c => c.charCodeAt(0))
+  let t = 0
+  for (let i = bytes[16]; i > 0; i--) t = t * 256 + (bytes[16 + i] ?? 0)
+  return t
+}
+
+// contentKey and videoKey of every file in `nodes` that carries a fingerprint (PC uploads and phone uploads since the fix)
+export const knownContent = nodes => new Set(nodes.flatMap(n => [
+  contentKey(n.attributes?.c, n.size), videoKey(n.name, fingerprintTime(n.attributes?.c)),
+]).filter(Boolean))
