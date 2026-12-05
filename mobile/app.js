@@ -94,8 +94,8 @@ async function loadLibrary(folder) {
   if (!found || data) applyTheme(data?.theme)
   scores.activate(state.lib)
   state.tiles.forEach(refreshTile)
-  // tiles drawn before the export arrived show ▶; retry those the PC has a preview for
-  state.tiles.forEach(t => { if (t.thumb.querySelector('.ph') && scores.item(t.node)?.thumb) loadTile(t) })
+  // tiles drawn before the export arrived show ▶ or the phone's own frame; retry those the PC has a preview for
+  state.tiles.forEach(t => { if (!t.pcThumb && scores.item(t.node)?.thumb) loadTile(t) })
   renderMore(); wheel.refresh()
 }
 
@@ -201,13 +201,13 @@ function placeholder(tile, symbol) {
 async function loadTile(tile) {
   const node = tile.node
   try {
-    const cached = await cachedThumb(node)
-    if (cached) return setThumb(tile, cached)
     const e = epoch()
     const name = scores.item(node)?.thumb // the PC's preview spares downloading the video
     const pc = name && await exportThumb(state.lib.dataDir, name, node).catch(() => null)
     if (e !== epoch()) return
-    if (pc) return setThumb(tile, pc)
+    if (pc) { tile.pcThumb = true; return setThumb(tile, pc) }
+    const cached = await cachedThumb(node)
+    if (cached) return setThumb(tile, cached)
     if (!showsAsImage(node.name)) return placeholder(tile, '▶')
     const blob = await getFile(node)
     if (e !== epoch()) return // logged out meanwhile: do not refill the caches
@@ -412,7 +412,7 @@ async function openNode(node) {
     $('vprog').hidden = true
     if (el.tagName === 'VIDEO' && blob) {
       try { // a failing thumbnail must not hide the shown video
-        if (!(await cachedThumb(node))) {
+        if (!state.tiles.get(node)?.pcThumb && !(await cachedThumb(node))) { // the PC's preview stays
           const t = await makeThumb(node, blob)
           if (state.tiles.get(node)?.isConnected) setThumb(state.tiles.get(node), t)
         }
