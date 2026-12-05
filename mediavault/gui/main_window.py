@@ -593,7 +593,10 @@ class MainWindow(QMainWindow):
         self._on_folder_synced(False)
         result = worker.result
         QMessageBox.information(
-            self, title, f"{result.added} neu, {result.duplicates} Duplikate"
+            self,
+            title,
+            f"{result.added} neu, {result.duplicates} Duplikate, "
+            f"{result.removed} entfernt (Datei gelöscht)",
         )
 
     def _sync_phone(self, location: LibraryRoot) -> None:

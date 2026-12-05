@@ -80,6 +80,41 @@ def test_scan_skips_the_phone_data_folder_and_drops_its_old_entries(tmp_path):
     assert (lib / "_MediaVault" / "thumbs" / "p.webp").exists()
 
 
+def test_scan_drops_entries_whose_file_was_deleted(tmp_path):
+    lib = tmp_path / "lib"
+    keep = _touch(lib / "keep.png", b"k")
+    gone = str(lib / "gone.png")
+    outside = str(tmp_path / "elsewhere" / "x.png")  # not in the library folder
+    _touch(lib / "Rubbish" / "gone.png", b"g")  # where MEGA moves deleted files
+    db = MediaDatabase(str(tmp_path / "db.json"))
+    db.entries += [
+        MediaItem("keep", image_path=keep),
+        MediaItem("gone", image_path=gone),
+        MediaItem("outside", image_path=outside),
+    ]
+
+    result = library.scan(db, MODE_NORMAL, LibraryRoot(folder=str(lib)))
+
+    assert result.removed == 1
+    assert result.added == 0  # the rubbish copy is not imported again
+    assert sorted(e.title for e in db.entries) == ["keep", "outside"]
+
+
+def test_scan_keeps_entries_when_every_file_is_missing(tmp_path):
+    lib = tmp_path / "lib"
+    lib.mkdir()  # e.g. an empty rclone mount
+    db = MediaDatabase(str(tmp_path / "db.json"))
+    db.entries += [
+        MediaItem("a", image_path=str(lib / "a.png")),
+        MediaItem("b", image_path=str(lib / "b.png")),
+    ]
+
+    result = library.scan(db, MODE_NORMAL, LibraryRoot(folder=str(lib)))
+
+    assert result.removed == 0
+    assert len(db.entries) == 2
+
+
 def test_scan_does_nothing_while_the_stick_is_unplugged(tmp_path):
     db = MediaDatabase(str(tmp_path / "db.json"))
 

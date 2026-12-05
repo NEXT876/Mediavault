@@ -19,6 +19,9 @@ IMAGE_EXTS = {".png", ".jpg", ".jpeg", ".bmp", ".webp"}
 VIDEO_EXTS = {".mp4", ".mkv", ".avi", ".mov", ".webm", ".m4v", ".wmv", ".gif"}
 # Phone exchange folder (:mod:`mediavault.phone`); its previews are no media.
 DATA_DIR = "_MediaVault"
+# Folders that never hold library media: the phone data and the local rubbish
+# folders of the MEGA desktop app, where files deleted in the cloud end up.
+SKIP_DIRS = {DATA_DIR, "Rubbish", ".debris"}
 
 
 def is_video(path: str) -> bool:
@@ -45,8 +48,8 @@ def find_new_media(
 
     Returns:
         ``(images, videos)`` as sorted absolute paths; both empty (with a
-        logged warning) when the folder does not exist. :data:`DATA_DIR`
-        folders are skipped.
+        logged warning) when the folder does not exist. :data:`SKIP_DIRS`
+        are skipped.
     """
     if not os.path.isdir(folder):
         logger.warning("Folder not found: %s", folder)
@@ -57,7 +60,7 @@ def find_new_media(
     images: list[str] = []
     videos: list[str] = []
     for current, dirs, files in os.walk(folder):
-        dirs[:] = [name for name in dirs if name != DATA_DIR]
+        dirs[:] = [name for name in dirs if name not in SKIP_DIRS]
         for name in files:
             extension = os.path.splitext(name)[1].casefold()
             if extension in images_ext:
