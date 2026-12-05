@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {
-  mediaKind, showsAsImage, fingerprint, contentKey, parseRange, knownContent, mimeType, collectMedia, listFolders, sortEntries, uniqueName, isNetworkError,
+  mediaKind, showsAsImage, fingerprint, fingerprintTime, videoKey, contentKey, parseRange, knownContent, mimeType, collectMedia, listFolders, sortEntries, uniqueName, isNetworkError,
   DATA_DIR, relPath, applyEvents, scoreTier, smartWeight, pickRandom, targetAngle, randomPool, parseEntries, contrastColor, labelFlipped, liveBatches,
 } from './logic.js'
 
@@ -212,4 +212,16 @@ test('parseRange cuts ranges to the file and the chunk size', () => {
   assert.equal(parseRange('bytes=100-', 100, 10), null)
   assert.equal(parseRange('bytes=5-2', 100, 10), null)
   assert.equal(parseRange('items=0-1', 100, 10), null)
+})
+
+test('a video picked again in another encoding is known by name and recording time', () => {
+  const t = 1756134561 // 2025-08-25 17:09:21
+  const original = { name: 'ScreenRecording_1.mov', size: 130523441, attributes: { c: fingerprint(new Uint8Array([1, 2, 3]), t) } }
+  assert.equal(fingerprintTime(original.attributes.c), t)
+  const known = knownContent([original])
+  assert.ok(known.has(videoKey('ScreenRecording_1.mov', t + 0.4))) // the HEVC copy iOS hands out next time
+  assert.ok(known.has(videoKey('ScreenRecording_1-2.MOV', t)))
+  assert.ok(!known.has(videoKey('ScreenRecording_1.mov', t + 3600))) // another recording with the same name
+  assert.equal(videoKey('IMG_1.jpeg', t), '') // pictures keep the exact content check
+  assert.equal(videoKey('a.mov', 0), '')
 })
