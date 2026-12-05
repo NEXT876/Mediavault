@@ -19,6 +19,17 @@ export function mediaKind(name) {
 // A video tab entry the browser shows as an image (GIF) instead of in a <video> player.
 export const showsAsImage = name => mediaKind(name) === 'image' || ext(name) === 'gif'
 
+// Byte range for an HTTP Range header ('bytes=a-b', 'bytes=a-', 'bytes=-n') of a file of `size`
+// bytes, cut to at most `max` bytes; the player asks for the rest. null when it lies outside the file.
+export function parseRange(header, size, max) {
+  const m = /^bytes=(\d*)-(\d*)$/.exec(String(header).trim())
+  if (!m || (!m[1] && !m[2])) return null
+  let start = m[1] ? Number(m[1]) : Math.max(0, size - Number(m[2]))
+  let end = m[1] && m[2] ? Math.min(Number(m[2]), size - 1) : size - 1
+  if (start >= size || start > end) return null
+  return { start, end: Math.min(end, start + max - 1) }
+}
+
 export const mimeType = name => (Object.hasOwn(MIME, ext(name)) ? MIME[ext(name)] : 'application/octet-stream')
 
 export function collectMedia(folder) {

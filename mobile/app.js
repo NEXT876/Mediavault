@@ -1,4 +1,4 @@
-import { login, restoreSession, logout, getFile, cachedThumb, makeThumb, exportThumb, trash, upload, epoch, findLibrary, loadExport } from './mega.js'
+import { login, restoreSession, logout, getFile, streamUrl, answerRange, STREAM_MIN, cachedThumb, makeThumb, exportThumb, trash, upload, epoch, findLibrary, loadExport } from './mega.js'
 import { mediaKind, showsAsImage, knownContent, collectMedia, listFolders, sortEntries, isNetworkError, scoreTier } from './logic.js'
 import * as scores from './scores.js'
 import { showRating, render as renderRating } from './rating.js'
@@ -29,6 +29,9 @@ applyTheme(store.get('mv-theme'))
 function show(id) {
   for (const s of ['s-start', 's-offline', 's-login', 's-folder', 's-lib']) $(s).hidden = s !== id
 }
+
+navigator.serviceWorker?.register('./sw.js').catch(e => console.warn('no service worker', e))
+navigator.serviceWorker?.addEventListener('message', e => { if (e.data?.kind === 'range') answerRange(e.data, e.ports[0]) })
 
 async function start() {
   show('s-start')
@@ -382,9 +385,11 @@ async function openNode(node) {
   $('vprog').hidden = false
   $('vprog').value = 0
   try {
-    const blob = await getFile(node, (l, t) => { if (me === token) $('vprog').value = t ? l / t : 0 }, ctrl.signal)
+    // a large video is streamed: whole in memory it gets the page killed by iOS
+    const stream = !showsAsImage(node.name) && node.size > STREAM_MIN && streamUrl(node)
+    const blob = stream ? null : await getFile(node, (l, t) => { if (me === token) $('vprog').value = t ? l / t : 0 }, ctrl.signal)
     if (me !== token) return
-    viewUrl = URL.createObjectURL(blob)
+    viewUrl = blob && URL.createObjectURL(blob)
     let el
     if (!showsAsImage(node.name)) {
       el = document.createElement('video')
@@ -401,10 +406,10 @@ async function openNode(node) {
     // a tiny seek makes iOS paint the first frame instead of a black box before play is tapped
     // (a '#t=' fragment on the blob URL breaks loading in Safari)
     if (el.tagName === 'VIDEO') el.onloadedmetadata = () => { el.currentTime = 0.001; syncBar() }
-    el.src = viewUrl
+    el.src = stream || viewUrl
     $('vmedia').replaceChildren(el)
     $('vprog').hidden = true
-    if (el.tagName === 'VIDEO') {
+    if (el.tagName === 'VIDEO' && blob) {
       try { // a failing thumbnail must not hide the shown video
         if (!(await cachedThumb(node))) {
           const t = await makeThumb(node, blob)

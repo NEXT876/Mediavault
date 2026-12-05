@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { MutableFile, encrypt } from './vendor/megajs-1.3.9.mjs'
+import { File as MegaFile, MutableFile, encrypt } from './vendor/megajs-1.3.9.mjs'
 import { upload } from './mega.js'
 import { UPLOAD_FOLDER, fingerprint, fingerprintFile } from './logic.js'
 
@@ -54,4 +54,31 @@ test('a large video is uploaded in pieces, byte for byte', async () => {
   })
   assert.equal(progress, size)
   assert.ok(cipher().equals(expected))
+})
+
+test('a range of a video is downloaded and decrypted through megajs', async () => {
+  const { downloadRange } = await import('./mega.js')
+  const plain = Buffer.from(Uint8Array.from({ length: 5000 }, (_, i) => (i * 13) & 255))
+  const key = Buffer.alloc(24, 3)
+  const enc = encrypt(key)
+  const cipher = await new Promise(res => {
+    const parts = []
+    enc.on('data', d => parts.push(d)).on('end', () => res(Buffer.concat(parts)))
+    enc.end(plain)
+  })
+  const node = Object.create(MegaFile.prototype)
+  Object.assign(node, {
+    key: enc.key, nodeId: 'n', size: plain.length,
+    api: {
+      request(req, cb) { cb(null, { g: 'https://dl', s: plain.length }) },
+      async fetch(url) {
+        const [a, b] = url.split('/').pop().split('-').map(Number)
+        const body = cipher.subarray(a, b + 1)
+        return { status: 200, body: new Blob([body]).stream() }
+      },
+    },
+  })
+  for (const [s, e] of [[0, 1], [17, 4111], [4990, 4999]]) {
+    assert.ok(Buffer.from(await downloadRange(node, s, e)).equals(plain.subarray(s, e + 1)), `${s}-${e}`)
+  }
 })
