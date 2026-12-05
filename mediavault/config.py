@@ -220,7 +220,10 @@ def create_config(
     used = {config.db_path for config in existing}
     slug = candidate = _slug(name)
     index = 2
-    while os.path.join(base_dir, f"{candidate}.json") in used:
+    # A deleted config leaves its database behind; never reuse that file.
+    while (path := os.path.join(base_dir, f"{candidate}.json")) in used or (
+        os.path.exists(path)
+    ):
         candidate = f"{slug}-{index}"
         index += 1
     return VaultConfig(

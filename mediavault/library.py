@@ -18,9 +18,16 @@ from collections.abc import Iterable
 
 from mediavault.database import MediaDatabase
 from mediavault.importer import content_hash, import_paths
-from mediavault.models import MODE_AI, ImportResult, LibraryRoot, MediaItem, MediaType
+from mediavault.models import (
+    MODE_AI,
+    MODE_NORMAL,
+    ImportResult,
+    LibraryRoot,
+    MediaItem,
+    MediaType,
+)
 from mediavault.scanner import IMAGE_EXTS, SKIP_DIRS, VIDEO_EXTS, find_new_media
-from mediavault.volumes import absolute_path, path_key
+from mediavault.volumes import absolute_path, is_inside, path_key, stored_path
 
 logger = logging.getLogger(__name__)
 
@@ -131,7 +138,8 @@ def find_unindexed(
         New file paths per media type.
     """
     exts = media_exts(mode)
-    known = [entry.file_path for entry in db.snapshot()]
+    # A video's preview image is known too, or it would come back as a picture.
+    known = [path for e in db.snapshot() for path in (e.image_path, e.video_link)]
     known.extend(ignored)
     images, videos = find_new_media(
         location.folder,
@@ -203,7 +211,8 @@ def delete_duplicate_files(
     """Delete files of the library folder that are copies of an entry's file.
 
     Only files without an entry are deleted, so the file that carries the
-    ratings stays. A copy must match byte for byte, not only by
+    ratings stays, and only copies of a file inside the folder: a copy of a
+    file elsewhere is the library's only one. A copy must match byte for byte, not only by
     :func:`content_hash`. In a MEGA-synced folder a deleted file can be
     restored from MEGA's rubbish bin.
 
@@ -217,7 +226,8 @@ def delete_duplicate_files(
     originals: dict[str, str] = {}
     for entry in db.snapshot():
         path = absolute_path(entry.file_path, location.volume)
-        if not path or not os.path.isfile(path):
+        inside = path and is_inside(path, location.folder)
+        if not inside or not os.path.isfile(path):
             continue
         try:
             originals.setdefault(entry.content_hash or content_hash(path), path)
@@ -266,7 +276,9 @@ def drop_vanished(db: MediaDatabase, location: LibraryRoot) -> int:
     """Remove entries of the library folder whose file no longer exists.
 
     Also removes entries an older scan imported from :data:`SKIP_DIRS` (the
-    phone's previews, MEGA's rubbish). Entries outside the folder stay. When
+    phone's previews, MEGA's rubbish). Entries outside the folder stay. An
+    entry whose file was renamed or moved inside the folder follows its file
+    (same content hash), so its rating survives. When
     every file of the folder is missing, nothing is removed: that looks like a
     broken mount, not like deleted files, and would lose all ratings.
 
@@ -289,6 +301,10 @@ def drop_vanished(db: MediaDatabase, location: LibraryRoot) -> int:
             present += 1
         else:
             missing.append(entry)
+    if missing:
+        moved = _follow_moved(db, missing, location)
+        present += len(moved)
+        missing = [entry for entry in missing if entry not in moved]
     if missing and not present:
         logger.warning(
             "All %d files of %s are missing; keeping their entries",
@@ -299,6 +315,36 @@ def drop_vanished(db: MediaDatabase, location: LibraryRoot) -> int:
     if skipped or missing:
         db.delete_multiple(skipped + missing)
     return len(missing)
+
+
+def _follow_moved(
+    db: MediaDatabase, missing: list[MediaItem], location: LibraryRoot
+) -> list[MediaItem]:
+    """Point missing entries at a new file of the folder with the same content.
+
+    Saves the database when an entry moved.
+
+    Returns:
+        The entries that now point at their renamed or moved file.
+    """
+    by_hash = {entry.content_hash: entry for entry in missing if entry.content_hash}
+    if not by_hash:
+        return []
+    moved = []
+    # Normal mode lists every media extension, so AI libraries are covered too.
+    for media_type, paths in find_unindexed(db, MODE_NORMAL, location).items():
+        for path in paths:
+            try:
+                entry = by_hash.get(content_hash(path))
+            except OSError:
+                continue
+            if entry is not None and entry.entry_type == media_type:
+                entry.set_file(stored_path(path, location.volume))
+                del by_hash[entry.content_hash]
+                moved.append(entry)
+    if moved:
+        db.save()
+    return moved
 
 
 def not_indexed(
