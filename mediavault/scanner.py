@@ -17,6 +17,8 @@ logger = logging.getLogger(__name__)
 IMAGE_EXTS = {".png", ".jpg", ".jpeg", ".bmp", ".webp"}
 # GIFs are animations, so they sit with the videos.
 VIDEO_EXTS = {".mp4", ".mkv", ".avi", ".mov", ".webm", ".m4v", ".wmv", ".gif"}
+# Phone exchange folder (:mod:`mediavault.phone`); its previews are no media.
+DATA_DIR = "_MediaVault"
 
 
 def is_video(path: str) -> bool:
@@ -43,7 +45,8 @@ def find_new_media(
 
     Returns:
         ``(images, videos)`` as sorted absolute paths; both empty (with a
-        logged warning) when the folder does not exist.
+        logged warning) when the folder does not exist. :data:`DATA_DIR`
+        folders are skipped.
     """
     if not os.path.isdir(folder):
         logger.warning("Folder not found: %s", folder)
@@ -53,7 +56,8 @@ def find_new_media(
     videos_ext = {extension.casefold() for extension in video_exts}
     images: list[str] = []
     videos: list[str] = []
-    for current, _dirs, files in os.walk(folder):
+    for current, dirs, files in os.walk(folder):
+        dirs[:] = [name for name in dirs if name != DATA_DIR]
         for name in files:
             extension = os.path.splitext(name)[1].casefold()
             if extension in images_ext:

@@ -22,10 +22,10 @@ from mediavault import volumes
 from mediavault.database import MediaDatabase
 from mediavault.jsonio import write_json_atomic
 from mediavault.models import LibraryRoot, MediaItem, MediaType
+from mediavault.scanner import DATA_DIR
 
 logger = logging.getLogger(__name__)
 
-DATA_DIR = "_MediaVault"
 EXPORT_NAME = "phone.json"
 CHANGES_DIR = "changes"
 THUMBS_DIR = "thumbs"
