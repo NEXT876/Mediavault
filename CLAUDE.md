@@ -64,8 +64,8 @@
   3. GUI-Riesendateien (dialogs.py, wheel.py, main_window.py)
   4. GUI-Tests fehlen
   5. MediaDatabase schreibt bei jeder Änderung alles neu (erst bei großen Bibliotheken relevant)
-- Offene Feature-Ideen: Duell-Modus (Elo), fehlende Dateien finden, Diashow mit
-  Schnellbewertung, Backups von media_data.json, Tags statt Gruppen.
+- Offene Feature-Ideen: Duell-Modus (Elo), Diashow mit Schnellbewertung,
+  Backups von media_data.json, Tags statt Gruppen.
 - Specs und Pläne (`docs/superpowers/specs/`, `docs/superpowers/plans/`) löschen,
   sobald sie fertig umgesetzt sind, im selben Branch wie die Umsetzung.
 - Branch-Namen immer nach der Git-Workflow-Regel oben (`fix/…`, `feature/…` …),

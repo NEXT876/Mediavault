@@ -15,12 +15,14 @@ class ImportResult:
             metadata.
         failed: Files that passed every check but could not be copied into the
             library folder.
+        removed: Entries dropped by a folder scan because their file is gone.
     """
 
     added: int = 0
     duplicates: int = 0
     skipped_no_ai: int = 0
     failed: int = 0
+    removed: int = 0
 
 
 @dataclass

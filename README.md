@@ -239,6 +239,12 @@ lists and groups, and upload photos and videos into a `Vom Handy` subfolder.
   videos. A video MediaVault does not know yet shows ▶ until it was opened
   once or MediaVault started again.
 - GIFs count as videos, on the PC and on the phone.
+- Deleting a file (also on the MEGA website, which removes it locally) removes
+  its entry at the next scan: at start, on a config switch or with
+  "Ordner synchronisieren"; AI configs too, at start and on a config switch.
+  Nothing is removed while the folder is
+  unreachable or when every file of it is missing. MEGA's local `Rubbish`
+  folder is never scanned.
 
 ## Project structure
 
