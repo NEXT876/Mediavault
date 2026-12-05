@@ -209,7 +209,9 @@ An installable web app for iPhone and iPad in the look of the desktop app:
 browse a library's images and videos, open them fullscreen, see and set
 scores (rating 1–5 or an exact score), pick at random (Normal, Smart, Alles,
 Alles Smart, Aus Gruppen), spin the wheel of fortune with the saved wheel
-lists and groups, and upload photos and videos into a `Vom Handy` subfolder.
+lists and groups, upload photos and videos into a `Vom Handy` subfolder, and
+delete them (🗑 in the viewer: into MEGA's rubbish bin, then removed on the PC
+and from MediaVault at its next scan).
 
 1. Install the MEGA desktop app and sync the existing library folder with a
    MEGA folder. Do not move the files: local configs store absolute paths, so
@@ -239,6 +241,10 @@ lists and groups, and upload photos and videos into a `Vom Handy` subfolder.
   videos. A video MediaVault does not know yet shows ▶ until it was opened
   once or MediaVault started again.
 - GIFs count as videos, on the PC and on the phone.
+- "Löschen" in MediaVault asks whether to delete the files too: they go to the
+  system trash (in a MEGA folder also to MEGA's rubbish bin, so they vanish
+  on the phone), or only the entries are removed. An entry whose file cannot
+  be deleted stays.
 - The phone skips uploads whose content is already in the library (same size
   and MEGA checksum, any name or date) and lists them after the upload. Only
   byte-identical files match; files uploaded before December 2026 carry no

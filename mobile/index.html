@@ -225,8 +225,11 @@
   #vseek::-webkit-slider-thumb { -webkit-appearance:none; width:16px; height:16px; margin-top:-6px; border-radius:8px; background:#fff; }
   #again { position:absolute; top:max(12px, env(safe-area-inset-top)); left:max(12px, env(safe-area-inset-left)); height:44px; padding:0 16px; border-radius:22px; z-index:2;
     font-weight:600; background:rgba(0,0,0,.45); color:#fff; -webkit-backdrop-filter:blur(12px); backdrop-filter:blur(12px); }
-  #close, #again, #vfoot { transition:opacity .25s; }
-  #viewer.idle #close, #viewer.idle #again, #viewer.idle #vfoot { opacity:0; pointer-events:none; }
+  #vdel { position:absolute; top:max(12px, env(safe-area-inset-top)); right:calc(max(12px, env(safe-area-inset-right)) + 56px);
+    width:44px; height:44px; padding:0; border-radius:22px; font-size:20px; /* icon size */ z-index:2;
+    background:rgba(0,0,0,.45); color:#fff; -webkit-backdrop-filter:blur(12px); backdrop-filter:blur(12px); }
+  #close, #vdel, #again, #vfoot { transition:opacity .25s; }
+  #viewer.idle #close, #viewer.idle #vdel, #viewer.idle #again, #viewer.idle #vfoot { opacity:0; pointer-events:none; }
   #vprog { position:absolute; left:0; right:0; bottom:0; height:4px; width:100%; appearance:none; border:0; background:#333; }
   #vprog::-webkit-progress-bar { background:#333; }
   #vprog::-webkit-progress-value { background:#eee; }
@@ -340,6 +343,7 @@
 <p id="toast" role="status" hidden></p>
 <div id="viewer" hidden>
   <button id="close" aria-label="Schließen">✕</button>
+  <button id="vdel" aria-label="Löschen">🗑&#xFE0E;</button>
   <button id="again" hidden>🎲 Nochmal</button>
   <div id="vfoot">
     <div id="rate" hidden>
