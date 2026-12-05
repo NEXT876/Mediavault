@@ -23,7 +23,7 @@ from datetime import datetime
 from functools import partial
 from typing import Any
 
-from PyQt6.QtCore import QEvent, Qt, QTimer
+from PyQt6.QtCore import QEvent, QFile, Qt, QTimer
 from PyQt6.QtGui import QCloseEvent, QKeyEvent, QKeySequence
 from PyQt6.QtWidgets import (
     QApplication,
@@ -892,13 +892,47 @@ class MainWindow(QMainWindow):
             )
 
     def _batch_delete(self) -> None:
-        """Delete all selected entries after confirmation.
+        """Delete the selected entries after confirmation, with or without files.
 
-        Only database entries are removed; the files stay on disk.
+        Files go to the system trash (in a MEGA folder the MEGA app then removes
+        them in the cloud and on the phone). An entry whose file cannot be
+        trashed stays, or the next scan would import the file again.
         """
         doomed = set(self.grid.selected)
-        answer = QMessageBox.question(self, "Löschen", f"{len(doomed)} löschen?")
-        if answer != QMessageBox.StandardButton.Yes:
+        box = QMessageBox(self)
+        box.setWindowTitle("Löschen")
+        box.setText(f"{len(doomed)} Einträge löschen?")
+        box.setInformativeText(
+            "„Dateien löschen“ verschiebt die Dateien in den Papierkorb."
+        )
+        btn_files = box.addButton(
+            "Dateien löschen", QMessageBox.ButtonRole.DestructiveRole
+        )
+        btn_entries = box.addButton(
+            "Nur aus MediaVault entfernen", QMessageBox.ButtonRole.AcceptRole
+        )
+        box.addButton("Abbrechen", QMessageBox.ButtonRole.RejectRole)
+        box.exec()
+        if box.clickedButton() is btn_files:
+            if not self._library_ready():
+                return
+            location = self._locate()
+            kept = set()
+            for entry in doomed:
+                for path in library.entry_files(entry, location):
+                    if not QFile.moveToTrash(path)[0]:
+                        logger.warning("Could not move to trash: %s", path)
+                        kept.add(entry)
+                        break
+            doomed -= kept
+            if kept:
+                QMessageBox.warning(
+                    self,
+                    "Löschen",
+                    f"{len(kept)} Datei(en) ließen sich nicht löschen; "
+                    "ihre Einträge bleiben.",
+                )
+        elif box.clickedButton() is not btn_entries:
             return
         self.grid.forget(doomed)
         self.db.delete_multiple(doomed)

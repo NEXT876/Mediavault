@@ -239,6 +239,29 @@ def delete_duplicate_files(
     return deleted
 
 
+def entry_files(entry: MediaItem, location: LibraryRoot) -> list[str]:
+    """Return the existing files that deleting an entry removes from disk.
+
+    The entry's own file, and for videos also a separate preview image if it
+    lies inside the library folder; left behind, the next scan would import
+    that preview as a new picture.
+    """
+    files = []
+    own = absolute_path(entry.file_path, location.volume)
+    if own and os.path.isfile(own):
+        files.append(own)
+    if entry.entry_type == MediaType.VIDEO and entry.image_path and location.folder:
+        preview = absolute_path(entry.image_path, location.volume)
+        folder = os.path.normcase(os.path.abspath(location.folder))
+        if (
+            preview
+            and os.path.isfile(preview)
+            and os.path.normcase(os.path.abspath(preview)).startswith(folder + os.sep)
+        ):
+            files.append(preview)
+    return files
+
+
 def drop_vanished(db: MediaDatabase, location: LibraryRoot) -> int:
     """Remove entries of the library folder whose file no longer exists.
 

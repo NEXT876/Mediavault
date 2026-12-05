@@ -239,6 +239,10 @@ lists and groups, and upload photos and videos into a `Vom Handy` subfolder.
   videos. A video MediaVault does not know yet shows ▶ until it was opened
   once or MediaVault started again.
 - GIFs count as videos, on the PC and on the phone.
+- "Löschen" in MediaVault asks whether to delete the files too: they go to the
+  system trash (in a MEGA folder also to MEGA's rubbish bin, so they vanish
+  on the phone), or only the entries are removed. An entry whose file cannot
+  be deleted stays.
 - The phone skips uploads whose content is already in the library (same size
   and MEGA checksum, any name or date) and lists them after the upload. Only
   byte-identical files match; files uploaded before December 2026 carry no
