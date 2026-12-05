@@ -85,6 +85,21 @@ export async function getFile(node, onProgress, signal) {
   return blob
 }
 
+// Moves a file into MEGA's rubbish bin (restorable there); the MEGA desktop app then removes it on the PC
+// and MediaVault drops its entry at the next scan.
+export async function trash(node) {
+  await node.delete()
+  // reflect the move now instead of waiting for the server event; megajs skips that event for a node already in the bin
+  const bin = node.storage.trash, parent = node.parent
+  const i = parent?.children?.indexOf(node) ?? -1
+  if (i >= 0) parent.children.splice(i, 1)
+  node.parent = bin
+  bin?.children?.push(node)
+  for (const [name, key] of [['mv-files', './f/'], ['mv-thumbs', './t/']]) {
+    await caches.open(name).then(c => c.delete(key + node.nodeId)).catch(() => {})
+  }
+}
+
 export const cachedThumb = node => cacheGet('mv-thumbs', './t/' + node.nodeId)
 
 async function drawable(node, blob) {
