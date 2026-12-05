@@ -83,8 +83,8 @@ def test_sync_button_reports_the_result(monkeypatch):
     window._on_folder_synced = lambda added: window.calls.append("synced")
 
     window.auto_scan_folder(report=True)
-    result = SimpleNamespace(added=2, duplicates=1, removed=3)
+    result = SimpleNamespace(added=2, duplicates=1, removed=3, cleaned=4)
     pending[0](SimpleNamespace(error=None, result=result))
 
     assert window.calls == ["phone", "refresh", "synced"]
-    assert shown == ["2 neu, 1 Duplikate, 3 entfernt (Datei gelöscht)"]
+    assert shown == ["2 neu, 3 entfernt (Datei gelöscht), 4 doppelte Dateien gelöscht"]

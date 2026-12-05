@@ -239,6 +239,14 @@ lists and groups, and upload photos and videos into a `Vom Handy` subfolder.
   videos. A video MediaVault does not know yet shows ▶ until it was opened
   once or MediaVault started again.
 - GIFs count as videos, on the PC and on the phone.
+- The phone skips uploads whose content is already in the library (same size
+  and MEGA checksum, any name or date) and lists them after the upload. Only
+  byte-identical files match; files uploaded before December 2026 carry no
+  checksum and are not recognized.
+- The folder scan of normal configs deletes files that are byte-identical
+  copies of a file MediaVault already has (e.g. the same picture uploaded
+  twice). The file with the entry and its ratings stays; in a MEGA folder the
+  deleted copy can be restored from MEGA's rubbish bin.
 - Deleting a file (also on the MEGA website, which removes it locally) removes
   its entry at the next scan: at start, on a config switch or with
   "Ordner synchronisieren"; AI configs too, at start and on a config switch.

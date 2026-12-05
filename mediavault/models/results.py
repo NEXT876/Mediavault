@@ -16,6 +16,7 @@ class ImportResult:
         failed: Files that passed every check but could not be copied into the
             library folder.
         removed: Entries dropped by a folder scan because their file is gone.
+        cleaned: Duplicate files a folder scan deleted from the library folder.
     """
 
     added: int = 0
@@ -23,6 +24,7 @@ class ImportResult:
     skipped_no_ai: int = 0
     failed: int = 0
     removed: int = 0
+    cleaned: int = 0
 
 
 @dataclass
