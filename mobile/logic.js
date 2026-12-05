@@ -150,3 +150,47 @@ export const contrastColor = hex => (luminance(hex) > 0.52 ? '#11141c' : '#fffff
 // on the right half they read outward, on the left half they are flipped (read inward), so none is upside down.
 // Deliberately differs from the PC wheel, whose `90 < mid <= 270` test leaves labels at the bottom right and top left upside down.
 export const labelFlipped = mid => mid > 180 && mid < 360
+
+// ---- MEGA file fingerprint ----
+// The MEGA desktop app only syncs cloud files down that carry a fingerprint attribute ("c"),
+// which megajs does not set. Same algorithm as the MEGA SDK (FileFingerprint::genfingerprint).
+const CRC_TABLE = Array.from({ length: 256 }, (_, n) => {
+  let c = n
+  for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1
+  return c >>> 0
+})
+
+function crc32(bytes, crc = 0) {
+  crc = ~crc >>> 0
+  for (const b of bytes) crc = CRC_TABLE[(crc ^ b) & 0xff] ^ (crc >>> 8)
+  return ~crc >>> 0
+}
+
+const base64url = bytes => btoa(String.fromCharCode(...bytes)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '')
+
+// `bytes`: the whole file (Uint8Array); `mtime`: modification time in seconds.
+export function fingerprint(bytes, mtime) {
+  const size = bytes.length
+  const crc = new Uint8Array(16)
+  const view = new DataView(crc.buffer)
+  if (size <= 16) {
+    crc.set(bytes)
+  } else if (size <= 8192) {
+    for (let i = 0; i < 4; i++) {
+      view.setUint32(i * 4, crc32(bytes.subarray(Math.floor(i * size / 4), Math.floor((i + 1) * size / 4))))
+    }
+  } else {
+    const BLOCK = 64, BLOCKS = 32 // 4 parts of 32 samples of 64 bytes, spread over the file
+    for (let i = 0; i < 4; i++) {
+      let c = 0
+      for (let j = 0; j < BLOCKS; j++) {
+        const offset = Math.floor((size - BLOCK) * (i * BLOCKS + j) / (4 * BLOCKS - 1))
+        c = crc32(bytes.subarray(offset, offset + BLOCK), c)
+      }
+      view.setUint32(i * 4, c)
+    }
+  }
+  const time = []
+  for (let t = Math.max(0, Math.floor(mtime)); t > 0; t = Math.floor(t / 256)) time.push(t % 256)
+  return base64url([...crc, time.length, ...time])
+}

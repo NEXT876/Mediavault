@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {
-  mediaKind, showsAsImage, mimeType, collectMedia, listFolders, sortEntries, uniqueName, isNetworkError,
+  mediaKind, showsAsImage, fingerprint, mimeType, collectMedia, listFolders, sortEntries, uniqueName, isNetworkError,
   DATA_DIR, relPath, applyEvents, scoreTier, smartWeight, pickRandom, targetAngle, randomPool, parseEntries, contrastColor, labelFlipped, liveBatches,
 } from './logic.js'
 
@@ -175,4 +175,16 @@ test('liveBatches keeps pending and still-present confirmed batches, drops appli
   const sent = [{ name: 'applied.json' }, { name: 'pending.json', pending: true }, { name: 'present.json' }, { name: 'missing.json' }]
   const kept = liveBatches(sent, new Set(['applied.json']), new Set(['present.json', 'applied.json']))
   assert.deepEqual(kept.map(b => b.name), ['pending.json', 'present.json'])
+})
+
+test('fingerprint matches the MEGA SDK', () => {
+  const b64 = s => Uint8Array.from(atob(s.replace(/-/g, '+').replace(/_/g, '/')), c => c.charCodeAt(0))
+  // MEGA's default .megaignore; checksum and time from the MEGA desktop app's log
+  const ignore = new TextEncoder().encode('﻿' + ['-:Thumbs.db', '-:desktop.ini', '-:~*', '-:.*', '-:*~.*',
+    '-:*.crdownload', '-:*.sb-????????-??????', '-:*.tmp', ''].join('\r\n'))
+  assert.equal(ignore.length, 100)
+  const fp = b64(fingerprint(ignore, 1795819792))
+  assert.deepEqual([...fp.subarray(0, 16)], [...b64('zcVHvjqe_b3S2jNSTelWDw')])
+  assert.deepEqual([...fp.subarray(16)], [4, 0x10, 0x09, 0x0a, 0x6b]) // byte count, then the time little-endian
+  assert.equal(fingerprint(new Uint8Array([1, 2, 3]), 0), 'AQIDAAAAAAAAAAAAAAAAAAA') // tiny files are their own checksum
 })
