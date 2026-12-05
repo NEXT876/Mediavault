@@ -272,7 +272,7 @@ function renderGrid() {
 // ---- upload ----
 // After "Hinzufügen" iOS first copies (from iCloud, if needed) and converts videos; no code runs until it hands
 // the files over, so say so instead of showing nothing. 'cancel' hides it again where Safari supports it.
-// Uploads run one after another; files picked while one runs join the queue, each with the folder it was picked in.
+// Uploads run one after another into the library's top folder; files picked while one runs join the queue.
 const uploads = { items: [], done: 0, running: false, skipped: [], failed: [], doubles: [] }
 
 function pickFiles() {
@@ -290,7 +290,7 @@ $('pick').onchange = () => {
   const files = [...$('pick').files]
   $('pick').value = ''
   uploads.skipped.push(...files.filter(f => !mediaKind(f.name)).map(f => f.name))
-  uploads.items.push(...files.filter(f => mediaKind(f.name)).map(file => ({ file, folder: state.folder })))
+  uploads.items.push(...files.filter(f => mediaKind(f.name)).map(file => ({ file, folder: state.lib?.root ?? state.folder })))
   if (!uploads.running) runQueue()
 }
 
