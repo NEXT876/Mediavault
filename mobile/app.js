@@ -1,5 +1,5 @@
-import { login, restoreSession, logout, getFile, cachedThumb, makeThumb, upload, epoch, findLibrary, loadExport } from './mega.js'
-import { mediaKind, collectMedia, listFolders, sortEntries, isNetworkError, scoreTier } from './logic.js'
+import { login, restoreSession, logout, getFile, cachedThumb, makeThumb, exportThumb, upload, epoch, findLibrary, loadExport } from './mega.js'
+import { mediaKind, showsAsImage, collectMedia, listFolders, sortEntries, isNetworkError, scoreTier } from './logic.js'
 import * as scores from './scores.js'
 import { showRating, render as renderRating } from './rating.js'
 import * as random from './random.js'
@@ -91,6 +91,8 @@ async function loadLibrary(folder) {
   if (!found || data) applyTheme(data?.theme)
   scores.activate(state.lib)
   state.tiles.forEach(refreshTile)
+  // tiles drawn before the export arrived show ▶; retry those the PC has a preview for
+  state.tiles.forEach(t => { if (t.thumb.querySelector('.ph') && scores.item(t.node)?.thumb) loadTile(t) })
   renderMore(); wheel.refresh()
 }
 
@@ -198,8 +200,12 @@ async function loadTile(tile) {
   try {
     const cached = await cachedThumb(node)
     if (cached) return setThumb(tile, cached)
-    if (mediaKind(node.name) === 'video') return placeholder(tile, '▶')
     const e = epoch()
+    const name = scores.item(node)?.thumb // the PC's preview spares downloading the video
+    const pc = name && await exportThumb(state.lib.dataDir, name, node).catch(() => null)
+    if (e !== epoch()) return
+    if (pc) return setThumb(tile, pc)
+    if (!showsAsImage(node.name)) return placeholder(tile, '▶')
     const blob = await getFile(node)
     if (e !== epoch()) return // logged out meanwhile: do not refill the caches
     setThumb(tile, await makeThumb(node, blob))
@@ -332,7 +338,7 @@ async function openNode(node) {
   chrome(true)
   scores.record(node, 'view') // viewing on the phone counts
   showRating(node)
-  $('vbar').hidden = mediaKind(node.name) !== 'video'
+  $('vbar').hidden = showsAsImage(node.name)
   $('vfoot').hidden = $('vbar').hidden && $('rate').hidden
   $('vseek').value = 0
   $('vtime').textContent = $('vdur').textContent = '0:00'
@@ -343,7 +349,7 @@ async function openNode(node) {
     if (me !== token) return
     viewUrl = URL.createObjectURL(blob)
     let el
-    if (mediaKind(node.name) === 'video') {
+    if (!showsAsImage(node.name)) {
       el = document.createElement('video')
       el.playsInline = true // own control bar (#vbar) instead of the iOS one
       el.loop = store.get('mv-loop') === '1' // native loop restarts without a gap

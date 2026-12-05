@@ -15,7 +15,8 @@ from mediavault import volumes
 logger = logging.getLogger(__name__)
 
 IMAGE_EXTS = {".png", ".jpg", ".jpeg", ".bmp", ".webp"}
-VIDEO_EXTS = {".mp4", ".mkv", ".avi", ".mov", ".webm", ".m4v", ".wmv"}
+# GIFs are animations, so they sit with the videos.
+VIDEO_EXTS = {".mp4", ".mkv", ".avi", ".mov", ".webm", ".m4v", ".wmv", ".gif"}
 
 
 def is_video(path: str) -> bool:

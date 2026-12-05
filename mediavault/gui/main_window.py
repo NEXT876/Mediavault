@@ -62,11 +62,12 @@ from mediavault.gui.sidebar import DOWNLOADS, WHEEL, Sidebar
 from mediavault.gui.stick_banner import StickBanner
 from mediavault.gui.stick_dialog import StickDialog
 from mediavault.gui.theme import ThemeManager
+from mediavault.gui.thumbnails import thumbnail_file
 from mediavault.gui.widgets import button
 from mediavault.gui.worker import Worker, run_with_progress
 from mediavault.importer import find_duplicate, import_paths
 from mediavault.library import ALL_GROUPS, SORT_MODES
-from mediavault.models import LibraryRoot, MediaItem, MediaType
+from mediavault.models import ImportResult, LibraryRoot, MediaItem, MediaType
 from mediavault.plugins import discover_plugins, migrate_settings
 from mediavault.transfer import copy_into_folder
 
@@ -522,25 +523,33 @@ class MainWindow(QMainWindow):
         minutes, so the scan runs in a worker behind a busy dialog. AI mode
         extracts metadata from every file, so it only syncs when the user asks
         for it. An unplugged volume simply yields no new entries: the database
-        already holds the references from the first run. Afterwards the data
-        is exchanged with the phone viewer (:mod:`mediavault.phone`) and the
-        grid refreshed; callers must not refresh before, because the grid would
+        already holds the references from the first run. The worker also
+        exports the video previews for the phone; afterwards the data is
+        exchanged with the phone viewer (:mod:`mediavault.phone`) and the grid
+        refreshed; callers must not refresh before, because the grid would
         read the database while the worker writes to it.
         """
         location = self._locate()
-        if self.config.is_ai or not location.available:
+        if not location.available:
             self._sync_phone(location)
             self.refresh_data()
             return
-        db = self.db
+        db, mode, scan = self.db, self.config.mode, not self.config.is_ai
+        scope = self.config.volume_uuid
+
+        def work() -> ImportResult | None:
+            """Scan the folder, then export the video previews for the phone."""
+            result = library.scan(db, mode, location) if scan else None
+            phone.export_thumbs(
+                db, location, lambda e: thumbnail_file(e, location.volume, scope)
+            )
+            return result
+
         run_with_progress(
             self,
             "Durchsuche Ordner nach neuen Dateien …",
-            library.scan,
+            work,
             lambda worker: self._on_auto_scanned(worker, db, location),
-            db=db,
-            mode=self.config.mode,
-            location=location,
         )
 
     def _on_auto_scanned(

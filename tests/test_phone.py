@@ -358,3 +358,45 @@ def test_sync_never_raises(tmp_path, monkeypatch):
     monkeypatch.setattr(phone, "apply_changes", boom)
 
     assert phone.sync(db, loc, "dark", {}) == 0
+
+
+def test_export_thumbs_copies_video_previews_and_drops_stale(tmp_path):
+    folder = str(tmp_path / "lib")
+    clip = MediaItem("Clip", entry_type=MediaType.VIDEO, video_link=f"{folder}/a/clip.mp4")
+    anim = MediaItem("Anim", entry_type=MediaType.VIDEO, video_link=f"{folder}/anim.gif")
+    img = MediaItem("Cat", image_path=f"{folder}/cat.jpg")
+    db, loc = make_library(tmp_path, clip, anim, img)
+    preview = tmp_path / "p.webp"
+    preview.write_bytes(b"webp")
+    thumbs = os.path.join(folder, phone.DATA_DIR, phone.THUMBS_DIR)
+    os.makedirs(thumbs)
+    stale = os.path.join(thumbs, "gone.webp")
+    open(stale, "wb").close()
+    asked = []
+
+    def thumb_file(entry):
+        asked.append(entry.title)
+        if entry.title == "Anim":
+            raise RuntimeError("broken gif")
+        return str(preview)
+
+    phone.export_thumbs(db, loc, thumb_file)
+
+    assert asked == ["Clip", "Anim"]  # only videos
+    assert sorted(os.listdir(thumbs)) == [phone.thumb_name("a/clip.mp4")]
+    phone.write_export(db, loc, "dark", {}, [])
+    items = read_export(loc)["items"]
+    assert items["a/clip.mp4"]["thumb"] == phone.thumb_name("a/clip.mp4")
+    assert "thumb" not in items["anim.gif"]
+    assert "thumb" not in items["cat.jpg"]
+
+    asked.clear()
+    phone.export_thumbs(db, loc, thumb_file)
+    assert asked == ["Anim"]  # existing previews are not made again
+
+
+def test_export_thumbs_skips_unavailable_library(tmp_path):
+    db, _ = make_library(tmp_path)
+    loc = LibraryRoot(folder=str(tmp_path / "missing"))
+    phone.export_thumbs(db, loc, lambda entry: "")
+    assert not os.path.exists(loc.folder)

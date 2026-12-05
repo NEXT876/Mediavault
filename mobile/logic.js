@@ -2,11 +2,11 @@ export const UPLOAD_FOLDER = 'Vom Handy'
 export const DATA_DIR = '_MediaVault' // PC <-> phone data folder inside the library
 
 const IMAGES = ['png', 'jpg', 'jpeg', 'bmp', 'webp']
-const VIDEOS = ['mp4', 'mkv', 'avi', 'mov', 'webm', 'm4v', 'wmv']
+const VIDEOS = ['mp4', 'mkv', 'avi', 'mov', 'webm', 'm4v', 'wmv', 'gif'] // GIFs sit with the videos, like on the PC
 const MIME = {
   png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', bmp: 'image/bmp', webp: 'image/webp',
   mp4: 'video/mp4', mkv: 'video/x-matroska', avi: 'video/x-msvideo', mov: 'video/quicktime',
-  webm: 'video/webm', m4v: 'video/x-m4v', wmv: 'video/x-ms-wmv',
+  webm: 'video/webm', m4v: 'video/x-m4v', wmv: 'video/x-ms-wmv', gif: 'image/gif',
 }
 
 const ext = name => (name.includes('.') ? name.split('.').pop().toLowerCase() : '')
@@ -15,6 +15,9 @@ export function mediaKind(name) {
   const e = ext(name)
   return IMAGES.includes(e) ? 'image' : VIDEOS.includes(e) ? 'video' : null
 }
+
+// A video tab entry the browser shows as an image (GIF) instead of in a <video> player.
+export const showsAsImage = name => mediaKind(name) === 'image' || ext(name) === 'gif'
 
 export const mimeType = name => (Object.hasOwn(MIME, ext(name)) ? MIME[ext(name)] : 'application/octet-stream')
 

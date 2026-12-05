@@ -17,7 +17,7 @@ class _Window:
     _on_auto_scanned = MainWindow._on_auto_scanned
 
     def __init__(self, ai=False, available=True):
-        self.config = SimpleNamespace(is_ai=ai, mode="normal")
+        self.config = SimpleNamespace(is_ai=ai, mode="normal", volume_uuid="")
         self.db = object()
         self.location = SimpleNamespace(available=available)
         self.calls = []
@@ -64,9 +64,9 @@ def test_scan_of_a_replaced_library_does_not_refresh(monkeypatch):
     assert window.calls == []
 
 
-def test_without_scan_the_grid_refreshes_at_once(monkeypatch):
+def test_unplugged_library_refreshes_at_once(monkeypatch):
     pending = _capture_worker(monkeypatch)
-    window = _Window(ai=True)
+    window = _Window(available=False)
 
     window.auto_scan_folder()
     assert pending == []

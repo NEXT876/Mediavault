@@ -231,6 +231,11 @@ lists and groups, and upload photos and videos into a `Vom Handy` subfolder.
   then deletes. Ratings from phone and PC therefore never overwrite each other.
 - Only files MediaVault already knows show a score on the phone; a photo
   uploaded from the phone can be rated after the next MediaVault start.
+- MediaVault also puts the previews of the library's videos into
+  `_MediaVault/thumbs/`, so the phone shows them without downloading the
+  videos. A video MediaVault does not know yet shows ▶ until it was opened
+  once or MediaVault started again.
+- GIFs count as videos, on the PC and on the phone.
 
 ## Project structure
 

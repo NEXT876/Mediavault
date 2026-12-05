@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {
-  mediaKind, mimeType, collectMedia, listFolders, sortEntries, uniqueName, isNetworkError,
+  mediaKind, showsAsImage, mimeType, collectMedia, listFolders, sortEntries, uniqueName, isNetworkError,
   DATA_DIR, relPath, applyEvents, scoreTier, smartWeight, pickRandom, targetAngle, randomPool, parseEntries, contrastColor, labelFlipped, liveBatches,
 } from './logic.js'
 
@@ -10,6 +10,13 @@ test('mediaKind', () => {
   assert.equal(mediaKind('clip.mov'), 'video')
   assert.equal(mediaKind('foto.heic'), null)
   assert.equal(mediaKind('ohne_endung'), null)
+})
+test('GIFs sit with the videos but show as images', () => {
+  assert.equal(mediaKind('Anim.GIF'), 'video')
+  assert.equal(mimeType('anim.gif'), 'image/gif')
+  assert.equal(showsAsImage('anim.gif'), true)
+  assert.equal(showsAsImage('a.png'), true)
+  assert.equal(showsAsImage('clip.mp4'), false)
 })
 test('collectMedia walks subfolders and skips other files', () => {
   const tree = { children: [
