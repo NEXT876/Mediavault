@@ -279,7 +279,8 @@ export function downloadRange(node, start, end) {
   return new Promise((resolve, reject) => {
     const out = new Uint8Array(end - start + 1)
     let pos = 0
-    const stream = node.download({ start, end, maxConnections: 1 })
+    // megajs's default of 4 parallel connections: one MEGA connection is too slow for 4K at double speed
+    const stream = node.download({ start, end })
     stream.on('data', c => {
       if (pos < out.length) out.set(c.subarray(0, out.length - pos), pos)
       pos += c.length
