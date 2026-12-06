@@ -296,3 +296,141 @@ test('seek aborts stale prefetches, LRU bounds memory, and stopStream aborts act
     delete globalThis.navigator.serviceWorker
   }
 })
+
+function mockCaches(initial = {}) {
+  const stores = new Map(Object.entries(initial).map(([name, entries]) => [name, new Map(Object.entries(entries))]))
+  return {
+    stores,
+    api: {
+      async open(name) {
+        if (!stores.has(name)) stores.set(name, new Map())
+        const map = stores.get(name)
+        return {
+          async match(k) { return map.get(k) },
+          async put(k, resp) { map.set(k, resp) },
+          async delete(k) { return map.delete(k) },
+        }
+      },
+      async delete(name) { return stores.delete(name) },
+    },
+  }
+}
+
+test('cachedThumb returns null when Cache Storage is missing or throws', async () => {
+  const { cachedThumb } = await import('./mega.js')
+  const origCaches = Object.getOwnPropertyDescriptor(globalThis, 'caches')
+  try {
+    delete globalThis.caches
+    assert.equal(await cachedThumb({ nodeId: 'v1', name: 'clip.mp4' }), null)
+    Object.defineProperty(globalThis, 'caches', {
+      value: { open: () => Promise.reject(new DOMException('Quota', 'QuotaExceededError')) },
+      configurable: true,
+    })
+    assert.equal(await cachedThumb({ nodeId: 'v1', name: 'clip.mp4' }), null)
+  } finally {
+    if (origCaches) Object.defineProperty(globalThis, 'caches', origCaches)
+    else delete globalThis.caches
+  }
+})
+
+test('exportThumb skips 0-byte files and caches non-empty WebP previews', async () => {
+  const { exportThumb } = await import('./mega.js')
+  const origCaches = Object.getOwnPropertyDescriptor(globalThis, 'caches')
+  const { stores, api } = mockCaches()
+  Object.defineProperty(globalThis, 'caches', { value: api, configurable: true })
+  try {
+    const emptyFile = { name: 'empty.webp', directory: false, async downloadBuffer() { return new Uint8Array(0) } }
+    const goodFile = { name: 'good.webp', directory: false, async downloadBuffer() { return new Uint8Array([1, 2, 3, 4]) } }
+    const dataDir = { children: [{ name: 'thumbs', directory: true, children: [emptyFile, goodFile] }] }
+    const node = { nodeId: 'n1', name: 'clip.mp4' }
+
+    assert.equal(await exportThumb(dataDir, 'empty.webp', node), null)
+    assert.equal(stores.get('mv-thumbs')?.has('./p/n1') ?? false, false)
+
+    const blob = await exportThumb(dataDir, 'good.webp', node)
+    assert.ok(blob instanceof Blob)
+    assert.equal(blob.type, 'image/webp')
+    assert.equal(blob.size, 4)
+    assert.equal(stores.get('mv-thumbs')?.has('./p/n1'), true)
+  } finally {
+    if (origCaches) Object.defineProperty(globalThis, 'caches', origCaches)
+    else delete globalThis.caches
+  }
+})
+
+test('makeThumb rejects blank video frames and separates video cache keys from images', async () => {
+  const { makeThumb, cachedThumb } = await import('./mega.js')
+  const origCaches = Object.getOwnPropertyDescriptor(globalThis, 'caches')
+  const origDocument = Object.getOwnPropertyDescriptor(globalThis, 'document')
+  const origBitmap = Object.getOwnPropertyDescriptor(globalThis, 'createImageBitmap')
+  const origCreateUrl = URL.createObjectURL
+  const origRevokeUrl = URL.revokeObjectURL
+  const { stores, api } = mockCaches({ 'mv-thumbs': { './t/vid1': new Response(new Blob(['stale'])) } })
+  let frameRgba = new Uint8ClampedArray(100 * 100 * 4) // all black/blank
+  Object.defineProperty(globalThis, 'caches', { value: api, configurable: true })
+  URL.createObjectURL = () => 'blob:mock'
+  URL.revokeObjectURL = () => {}
+  Object.defineProperty(globalThis, 'createImageBitmap', {
+    value: async () => ({ width: 100, height: 100, close() {} }),
+    configurable: true,
+  })
+  Object.defineProperty(globalThis, 'document', {
+    value: {
+      createElement(tag) {
+        if (tag === 'video') {
+          const v = {
+            videoWidth: 100, videoHeight: 100, duration: 10, currentTime: 0, readyState: 4,
+            play: () => Promise.resolve(), pause() {}, removeAttribute() {}, load() {},
+          }
+          Object.defineProperty(v, 'src', {
+            set(val) { if (val) queueMicrotask(() => v.onloadedmetadata?.()) },
+          })
+          Object.defineProperty(v, 'currentTime', {
+            get() { return this._t ?? 0 },
+            set(val) { this._t = val; queueMicrotask(() => v.onseeked?.()) },
+          })
+          return v
+        }
+        return {
+          width: 0, height: 0,
+          getContext() {
+            return { drawImage() {}, getImageData: () => ({ data: frameRgba }) }
+          },
+          toBlob(cb, type) { cb(new Blob(['thumb'], { type })) },
+        }
+      },
+    },
+    configurable: true,
+  })
+  try {
+    const vid = { nodeId: 'vid1', name: 'clip.mov' }
+    // Stale ./t/ entry is ignored for videos.
+    assert.equal(await cachedThumb(vid), null)
+
+    // Blank video frame throws and is not cached.
+    await assert.rejects(() => makeThumb(vid, new Blob(['v'])), /blank/)
+    assert.equal(stores.get('mv-thumbs').has('./v/vid1'), false)
+
+    // Non-blank video frame succeeds and caches under ./v/.
+    frameRgba = new Uint8ClampedArray(100 * 100 * 4).fill(200)
+    const okThumb = await makeThumb(vid, new Blob(['v']))
+    assert.ok(okThumb instanceof Blob)
+    assert.equal(stores.get('mv-thumbs').has('./v/vid1'), true)
+    assert.ok((await cachedThumb(vid)) instanceof Blob)
+
+    // Images (including dark images) keep using ./t/ and bypass blank rejection.
+    frameRgba = new Uint8ClampedArray(100 * 100 * 4)
+    const img = { nodeId: 'img1', name: 'dark.png' }
+    assert.ok((await makeThumb(img, new Blob(['p']))) instanceof Blob)
+    assert.equal(stores.get('mv-thumbs').has('./t/img1'), true)
+  } finally {
+    if (origCaches) Object.defineProperty(globalThis, 'caches', origCaches)
+    else delete globalThis.caches
+    if (origDocument) Object.defineProperty(globalThis, 'document', origDocument)
+    else delete globalThis.document
+    if (origBitmap) Object.defineProperty(globalThis, 'createImageBitmap', origBitmap)
+    else delete globalThis.createImageBitmap
+    URL.createObjectURL = origCreateUrl
+    URL.revokeObjectURL = origRevokeUrl
+  }
+})
