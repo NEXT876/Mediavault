@@ -78,11 +78,24 @@ function openFolder(folder) {
   loadLibrary(folder) // after the grid: the export never blocks it
 }
 
+let retryLibCleanup = null
+
+function clearLibRetry() {
+  retryLibCleanup?.()
+  retryLibCleanup = null
+}
+
 async function loadLibrary(folder) {
+  clearLibRetry()
   let found = null, data = null
   try {
-    found = findLibrary(folder)
-    data = found && await loadExport(found.exportNode)
+    for (let attempt = 0; attempt < 3; attempt++) {
+      found = findLibrary(folder)
+      if (!found) break
+      data = await loadExport(found.exportNode)
+      if (data || folder !== state.folder) break
+      if (attempt < 2) await new Promise(r => setTimeout(r, 400 * (attempt + 1)))
+    }
   } catch (e) {
     console.warn('library data lookup failed', e)
     if (folder === state.folder) { state.lib = null; renderMore(); wheel.refresh() }
@@ -94,9 +107,23 @@ async function loadLibrary(folder) {
   if (!found || data) applyTheme(data?.theme)
   scores.activate(state.lib)
   state.tiles.forEach(refreshTile)
+  if (shown) showRating(shown)
   // tiles drawn before the export arrived show ▶ or the phone's own frame; retry visible ones the PC has a preview for
   state.tiles.forEach(t => { if (t.seen && !t.pcThumb && scores.item(t.node)?.thumb) enqueue(t) })
   renderMore(); wheel.refresh()
+  if (found && !data) {
+    const retry = () => {
+      if (document.hidden || folder !== state.folder || state.lib?.export) return
+      clearLibRetry()
+      loadLibrary(folder)
+    }
+    document.addEventListener('visibilitychange', retry)
+    addEventListener('online', retry)
+    retryLibCleanup = () => {
+      document.removeEventListener('visibilitychange', retry)
+      removeEventListener('online', retry)
+    }
+  }
 }
 
 // ---- navigation: one markup, bottom tab bar on phones, sidebar on iPad ----
@@ -625,6 +652,8 @@ async function doLogout() {
   ctrl?.abort()
   try { await state.storage?.close?.() } catch {}
   try { await logout() } catch (e) { console.warn('logout failed', e) }
+  clearLibRetry()
+  document.documentElement.classList.remove('viewing')
   state.storage = state.folder = state.lib = null
   show('s-login')
 }

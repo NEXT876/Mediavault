@@ -242,7 +242,8 @@ export async function exportThumb(dataDir, name, node) {
 export async function loadExport(exportNode) {
   try {
     return JSON.parse(new TextDecoder().decode(await exportNode.downloadBuffer({})))
-  } catch {
+  } catch (e) {
+    console.warn('phone.json load failed', e)
     return null
   }
 }

@@ -523,3 +523,13 @@ test('makeThumb rejects blank video frames and separates video cache keys from i
     URL.revokeObjectURL = origRevokeUrl
   }
 })
+
+test('loadExport parses valid phone.json and returns null on invalid JSON or download error', async () => {
+  const { loadExport } = await import('./mega.js')
+  const ok = { async downloadBuffer() { return new TextEncoder().encode('{"version":1,"items":{}}') } }
+  const badJson = { async downloadBuffer() { return new TextEncoder().encode('{broken') } }
+  const fail = { async downloadBuffer() { throw new Error('EAGAIN') } }
+  assert.deepEqual(await loadExport(ok), { version: 1, items: {} })
+  assert.equal(await loadExport(badJson), null)
+  assert.equal(await loadExport(fail), null)
+})
