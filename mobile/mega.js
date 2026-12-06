@@ -243,6 +243,8 @@ async function writeChunks(stream, file) {
 export const STREAM_MIN = 40e6
 const STREAM_CHUNK = 4 << 20
 const streamed = new Map() // nodeId -> node the service worker may ask for
+// The piece after the last one served, fetched while that one plays: without it the player stalls at every piece.
+let ahead = null // { id, start, end, bytes: Promise }
 
 // URL the service worker answers for `node`, or null without one (first visit, private mode).
 export function streamUrl(node) {
@@ -258,7 +260,15 @@ export async function answerRange(data, port) {
   const r = parseRange(data.range, node.size, STREAM_CHUNK)
   if (!r) return port.postMessage({ invalid: true, size: node.size })
   try {
-    const bytes = await downloadRange(node, r.start, r.end)
+    const hit = ahead?.id === data.id && ahead.start === r.start && ahead.end === r.end ? ahead.bytes : null
+    ahead = null
+    const fetchIt = () => downloadRange(node, r.start, r.end)
+    const bytes = await (hit ? hit.catch(fetchIt) : fetchIt())
+    const next = parseRange(`bytes=${r.end + 1}-`, node.size, STREAM_CHUNK)
+    if (next) {
+      ahead = { id: data.id, ...next, bytes: downloadRange(node, next.start, next.end) }
+      ahead.bytes.catch(() => {}) // a failed read-ahead is fetched again on request
+    }
     port.postMessage({ ...r, size: node.size, type: mimeType(node.name), bytes }, [bytes.buffer])
   } catch (e) {
     port.postMessage({ error: String(e?.message || e) })

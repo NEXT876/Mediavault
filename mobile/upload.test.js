@@ -82,3 +82,41 @@ test('a range of a video is downloaded and decrypted through megajs', async () =
     assert.ok(Buffer.from(await downloadRange(node, s, e)).equals(plain.subarray(s, e + 1)), `${s}-${e}`)
   }
 })
+
+test('streaming fetches the next piece while the current one plays', async () => {
+  const { answerRange, streamUrl } = await import('./mega.js')
+  const size = 9 << 20 // three pieces of a streamed video
+  const plain = Buffer.from(Uint8Array.from({ length: size }, (_, i) => (i * 13) & 255))
+  const key = Buffer.alloc(24, 7)
+  const enc = encrypt(key)
+  const cipher = await new Promise(res => {
+    const parts = []
+    enc.on('data', d => parts.push(d)).on('end', () => res(Buffer.concat(parts)))
+    enc.end(plain)
+  })
+  const fetched = []
+  const node = Object.create(MegaFile.prototype)
+  Object.assign(node, {
+    key: enc.key, nodeId: 'big', name: 'v.mov', size,
+    api: {
+      request(req, cb) { cb(null, { g: 'https://dl', s: size }) },
+      async fetch(url) {
+        const [a, b] = url.split('/').pop().split('-').map(Number)
+        fetched.push(a)
+        return { status: 200, body: new Blob([cipher.subarray(a, b + 1)]).stream() }
+      },
+    },
+  })
+  Object.defineProperty(globalThis.navigator, 'serviceWorker', { value: { controller: {} }, configurable: true })
+  try {
+    assert.ok(streamUrl(node))
+    const answer = range => new Promise(resolve => answerRange({ id: 'big', range }, { postMessage: resolve }))
+    const first = await answer('bytes=0-')
+    assert.deepEqual(fetched, [0, 4 << 20]) // the second piece is already on its way
+    const second = await answer(`bytes=${first.end + 1}-`)
+    assert.ok(Buffer.from(second.bytes).equals(plain.subarray(second.start, second.end + 1)))
+    assert.deepEqual(fetched, [0, 4 << 20, 8 << 20]) // served from the read-ahead, the third one started
+  } finally {
+    delete globalThis.navigator.serviceWorker
+  }
+})
