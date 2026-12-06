@@ -74,7 +74,7 @@ test('a range of a video is downloaded and decrypted through megajs', async () =
       async fetch(url) {
         const [a, b] = url.split('/').pop().split('-').map(Number)
         const body = cipher.subarray(a, b + 1)
-        return { status: 200, body: new Blob([body]).stream() }
+        return new Response(body)
       },
     },
   })
@@ -95,6 +95,7 @@ test('streaming fetches the next piece while the current one plays', async () =>
     enc.end(plain)
   })
   const fetched = []
+  let open = 0, mostOpen = 0
   const node = Object.create(MegaFile.prototype)
   Object.assign(node, {
     key: enc.key, nodeId: 'big', name: 'v.mov', size,
@@ -103,7 +104,10 @@ test('streaming fetches the next piece while the current one plays', async () =>
       async fetch(url) {
         const [a, b] = url.split('/').pop().split('-').map(Number)
         fetched.push(a)
-        return { status: 200, body: new Blob([cipher.subarray(a, b + 1)]).stream() }
+        mostOpen = Math.max(mostOpen, ++open)
+        await new Promise(r => setTimeout(r, 1))
+        open--
+        return new Response(cipher.subarray(a, b + 1))
       },
     },
   })
@@ -112,10 +116,12 @@ test('streaming fetches the next piece while the current one plays', async () =>
     assert.ok(streamUrl(node))
     const answer = range => new Promise(resolve => answerRange({ id: 'big', range }, { postMessage: resolve }))
     const first = await answer('bytes=0-')
-    assert.deepEqual(fetched, [0, 4 << 20]) // the second piece is already on its way
+    assert.ok(fetched.some(a => a >= 4 << 20)) // the second piece is already on its way
     const second = await answer(`bytes=${first.end + 1}-`)
     assert.ok(Buffer.from(second.bytes).equals(plain.subarray(second.start, second.end + 1)))
-    assert.deepEqual(fetched, [0, 4 << 20, 8 << 20]) // served from the read-ahead, the third one started
+    assert.ok(fetched.some(a => a >= 8 << 20)) // served from the read-ahead, the third one started
+    assert.equal(fetched.filter(a => a === 4 << 20).length, 1) // the second piece was not fetched twice
+    assert.ok(mostOpen > 1, 'pieces load over several connections at once')
   } finally {
     delete globalThis.navigator.serviceWorker
   }
