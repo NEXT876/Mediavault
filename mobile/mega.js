@@ -42,6 +42,8 @@ export const epoch = () => generation // lets callers notice a logout between tw
 
 export async function logout() {
   generation++
+  stopStream()
+  streamed.clear()
   for (const k of ['mv-session', 'mv-folder', 'mv-sort', 'mv-wheel']) localStorage.removeItem(k)
   for (const k of Object.keys(localStorage)) if (/^mv-(queue|sent):/.test(k)) localStorage.removeItem(k)
   await caches.delete('mv-files')
@@ -241,10 +243,280 @@ async function writeChunks(stream, file) {
 }
 // Videos above this are streamed through sw.js instead of being downloaded whole and cached.
 export const STREAM_MIN = 40e6
-const STREAM_CHUNK = 4 << 20
+export const STREAM_BLOCK = 2 << 20
+export const STREAM_AHEAD = 6
+export const STREAM_MAX_BLOCKS = 12
+const STREAM_SUB_CHUNK = 512 << 10
+const STREAM_CONNS = 4
+const PROBE_MAX = 16
+const MIN_EARLY_SLICE = 65536
 const streamed = new Map() // nodeId -> node the service worker may ask for
-// The piece after the last one served, fetched while that one plays: without it the player stalls at every piece.
-let ahead = null // { id, start, end, bytes: Promise }
+let active = null // { node, url, resolvedUrl, key, resolvedKey, blocks, probes, prefetchRun, prefetchHead, prefetching, demand, waiters }
+
+export function stopStream() {
+  if (!active) return
+  const s = active
+  active = null
+  s.prefetchRun++
+  for (const ctrl of s.probes) ctrl.abort()
+  s.probes.clear()
+  for (const entry of s.blocks.values()) entry.ctrl.abort()
+  s.blocks.clear()
+  s.waiters.splice(0).forEach(fn => fn())
+}
+
+function getStream(node) {
+  if (active?.node === node) return active
+  stopStream()
+  active = {
+    node, url: null, resolvedUrl: null, key: null, resolvedKey: null,
+    blocks: new Map(), probes: new Set(),
+    prefetchRun: 0, prefetchHead: 0, prefetching: false, demand: 0, waiters: [],
+  }
+  return active
+}
+
+const abortError = signal => signal?.reason ?? new DOMException('Aborted', 'AbortError')
+
+function sleepAbortable(ms, signal) {
+  if (signal?.aborted) return Promise.reject(abortError(signal))
+  return new Promise((resolve, reject) => {
+    const onAbort = () => { clearTimeout(t); reject(abortError(signal)) }
+    const t = setTimeout(() => { signal?.removeEventListener('abort', onAbort); resolve() }, ms)
+    signal?.addEventListener('abort', onAbort, { once: true })
+  })
+}
+
+function requestDownloadUrl(node) {
+  const req = { a: 'g', g: 1, ssl: globalThis.isSecureContext ? 2 : 0 }
+  if (node.nodeId) req.n = node.nodeId
+  else if (Array.isArray(node.downloadId)) { req._querystring = { n: node.downloadId[0] }; req.n = node.downloadId[1] }
+  else req.p = node.downloadId
+  return new Promise((resolve, reject) => {
+    node.api.request(req, (err, res) => {
+      if (err) return reject(err)
+      if (typeof res?.g !== 'string' || !res.g.startsWith('http')) {
+        return reject(new Error('MEGA servers returned an invalid response, maybe caused by rate limit'))
+      }
+      resolve(res.g)
+    })
+  })
+}
+
+function getDownloadUrl(s) {
+  if (!s.url) {
+    const p = requestDownloadUrl(s.node).then(url => {
+      if (s.url === p) s.resolvedUrl = url
+      return url
+    }, err => {
+      if (s.url === p) { s.url = null; s.resolvedUrl = null }
+      throw err
+    })
+    s.url = p
+  }
+  return s.url
+}
+
+function getAesKey(s) {
+  if (!s.key) {
+    const k = s.node.key
+    const raw = new Uint8Array(16)
+    for (let i = 0; i < 16; i++) raw[i] = k[i] ^ k[16 + i]
+    const p = crypto.subtle.importKey('raw', raw, { name: 'AES-CTR' }, false, ['decrypt']).then(ck => {
+      if (s.key === p) s.resolvedKey = ck
+      return ck
+    }, err => {
+      if (s.key === p) { s.key = null; s.resolvedKey = null }
+      throw err
+    })
+    s.key = p
+  }
+  return s.key
+}
+
+async function decryptCtr(keyBytes, cryptoKey, apiStart, cipher) {
+  const counter = new Uint8Array(16)
+  counter.set(keyBytes.subarray(16, 24), 0)
+  new DataView(counter.buffer).setBigUint64(8, BigInt(apiStart / 16), false)
+  return new Uint8Array(await crypto.subtle.decrypt({ name: 'AES-CTR', counter, length: 64 }, cryptoKey, cipher))
+}
+
+async function fetchPart(s, a, b, signal) {
+  let refreshed = false
+  for (let attempt = 0; ; ) {
+    if (signal?.aborted) throw abortError(signal)
+    const urlPromise = getDownloadUrl(s)
+    const base = s.url === urlPromise && s.resolvedUrl ? s.resolvedUrl : await urlPromise
+    if (signal?.aborted) throw abortError(signal)
+    try {
+      const resp = await s.node.api.fetch(`${base}/${a}-${b}`, signal ? { signal } : {})
+      if (resp.status === 509) {
+        const timeLimit = resp.headers?.get?.('x-mega-time-left')
+        const err = new Error(`Bandwidth limit reached: ${timeLimit} seconds until it resets`)
+        err.fatal = true
+        err.timeLimit = timeLimit
+        throw err
+      }
+      if ((resp.status === 403 || resp.status === 404 || resp.status === 410) && !refreshed) {
+        refreshed = true
+        if (s.url === urlPromise) { s.url = null; s.resolvedUrl = null }
+        continue
+      }
+      if (resp.status !== 200) throw new Error(`MEGA returned a ${resp.status} status code`)
+      const buf = new Uint8Array(await resp.arrayBuffer())
+      if (signal?.aborted) throw abortError(signal)
+      const len = b - a + 1
+      if (buf.byteLength < len) throw new Error('range incomplete')
+      return buf.byteLength === len ? buf : buf.subarray(0, len)
+    } catch (e) {
+      if (signal?.aborted || e?.name === 'AbortError' || e?.fatal || ++attempt >= 3) throw e
+      await sleepAbortable(250 * attempt, signal)
+    }
+  }
+}
+
+function downloadRangeLegacy(node, start, end, signal) {
+  return new Promise((resolve, reject) => {
+    if (signal?.aborted) return reject(abortError(signal))
+    const out = new Uint8Array(end - start + 1)
+    let pos = 0
+    // megajs treats `options.end === 0` as null (downloading the whole file); clamp to 1 and stop once filled
+    const stream = node.download({ start, end: end || 1 })
+    const onAbort = () => { stream.destroy?.(); reject(abortError(signal)) }
+    signal?.addEventListener('abort', onAbort, { once: true })
+    stream.on('data', c => {
+      if (pos < out.length) out.set(c.subarray(0, out.length - pos), pos)
+      pos += c.length
+      if (pos >= out.length && end === 0) stream.destroy?.()
+    })
+    stream.on('error', err => { signal?.removeEventListener('abort', onAbort); reject(err) })
+    stream.on('end', () => {
+      signal?.removeEventListener('abort', onAbort)
+      pos >= out.length ? resolve(out) : reject(new Error('range incomplete'))
+    })
+  })
+}
+
+async function fetchRange(s, start, end, signal) {
+  if (signal?.aborted) throw abortError(signal)
+  if (!(s.node.key instanceof Uint8Array && s.node.key.length === 32 && globalThis.crypto?.subtle)) {
+    return downloadRangeLegacy(s.node, start, end, signal)
+  }
+  const apiStart = start - (start % 16)
+  const parts = []
+  for (let pos = apiStart; pos <= end; pos += STREAM_SUB_CHUNK) {
+    parts.push([pos, Math.min(end, pos + STREAM_SUB_CHUNK - 1)])
+  }
+  const cryptoKey = s.resolvedKey ?? await getAesKey(s)
+  if (signal?.aborted) throw abortError(signal)
+  const out = new Uint8Array(end - start + 1)
+  let next = 0
+  const worker = async () => {
+    while (next < parts.length) {
+      const [a, b] = parts[next++]
+      const cipher = await fetchPart(s, a, b, signal)
+      if (signal?.aborted) throw abortError(signal)
+      const plain = await decryptCtr(s.node.key, cryptoKey, a, cipher)
+      const trim = Math.max(0, start - a)
+      out.set(plain.subarray(trim), (a + trim) - start)
+    }
+  }
+  await Promise.all(Array.from({ length: Math.min(STREAM_CONNS, parts.length) }, worker))
+  return out
+}
+
+function touch(s, idx) {
+  const entry = s.blocks.get(idx)
+  if (!entry) return null
+  s.blocks.delete(idx)
+  s.blocks.set(idx, entry)
+  return entry
+}
+
+function evict(s, keepFrom, keepTo) {
+  while (s.blocks.size > STREAM_MAX_BLOCKS) {
+    let victim = null
+    for (const [idx, entry] of s.blocks) {
+      if ((idx >= keepFrom && idx <= keepTo) || (entry.demand && entry.bytes === null)) continue
+      victim = [idx, entry]
+      break
+    }
+    if (!victim) break
+    victim[1].ctrl.abort()
+    s.blocks.delete(victim[0])
+  }
+}
+
+function cancelStalePrefetches(s, fromBlock, toBlock) {
+  for (const [idx, entry] of s.blocks) {
+    if (!entry.demand && entry.bytes === null && (idx < fromBlock || idx > toBlock)) {
+      entry.ctrl.abort()
+      s.blocks.delete(idx)
+    }
+  }
+}
+
+function loadBlock(s, idx, isPrefetch) {
+  const existing = touch(s, idx)
+  if (existing) {
+    if (!isPrefetch) existing.demand = true
+    return existing
+  }
+  const start = idx * STREAM_BLOCK
+  const end = Math.min(s.node.size - 1, start + STREAM_BLOCK - 1)
+  const entry = { bytes: null, promise: null, ctrl: new AbortController(), demand: !isPrefetch }
+  entry.promise = fetchRange(s, start, end, entry.ctrl.signal).then(bytes => {
+    entry.bytes = bytes
+    return bytes
+  }, err => {
+    if (s.blocks.get(idx) === entry) s.blocks.delete(idx)
+    throw err
+  })
+  entry.promise.catch(() => {}) // aborted or failed prefetches stay handled when awaited or on next demand
+  s.blocks.set(idx, entry)
+  evict(s, idx, idx + STREAM_AHEAD)
+  return entry
+}
+
+function releaseDemand(s) {
+  s.demand--
+  if (s.demand === 0) s.waiters.splice(0).forEach(fn => fn())
+}
+
+function schedulePrefetch(s, fromBlock) {
+  const totalBlocks = Math.ceil(s.node.size / STREAM_BLOCK)
+  const endBlock = Math.min(totalBlocks - 1, fromBlock + STREAM_AHEAD - 1)
+  cancelStalePrefetches(s, Math.max(0, fromBlock - 1), endBlock)
+  s.prefetchHead = fromBlock
+  if (s.prefetching || fromBlock >= totalBlocks) return
+  s.prefetching = true
+  const run = ++s.prefetchRun
+  ;(async () => {
+    try {
+      while (active === s && s.prefetchRun === run) {
+        while (s.demand > 0 && active === s && s.prefetchRun === run) {
+          await new Promise(res => s.waiters.push(res))
+        }
+        if (active !== s || s.prefetchRun !== run) break
+        const head = s.prefetchHead
+        const limit = Math.min(totalBlocks, head + STREAM_AHEAD)
+        let idx = -1
+        for (let i = head; i < limit; i++) {
+          if (!s.blocks.has(i)) { idx = i; break }
+        }
+        if (idx < 0) break
+        const entry = loadBlock(s, idx, true)
+        try {
+          await entry.promise
+        } catch {
+          if (!entry.ctrl.signal.aborted && s.prefetchHead === head) break
+        }
+      }
+    } finally {
+      if (s.prefetchRun === run) s.prefetching = false
+    }
+  })()
+}
 
 // URL the service worker answers for `node`, or null without one (first visit, private mode).
 export function streamUrl(node) {
@@ -257,37 +529,75 @@ export function streamUrl(node) {
 export async function answerRange(data, port) {
   const node = streamed.get(data.id)
   if (!node) return port.postMessage({ error: 'unknown' })
-  const r = parseRange(data.range, node.size, STREAM_CHUNK)
+  const r = parseRange(data.range, node.size, STREAM_BLOCK)
   if (!r) return port.postMessage({ invalid: true, size: node.size })
-  try {
-    const hit = ahead?.id === data.id && ahead.start === r.start && ahead.end === r.end ? ahead.bytes : null
-    ahead = null
-    const fetchIt = () => downloadRange(node, r.start, r.end)
-    const bytes = await (hit ? hit.catch(fetchIt) : fetchIt())
-    const next = parseRange(`bytes=${r.end + 1}-`, node.size, STREAM_CHUNK)
-    if (next) {
-      ahead = { id: data.id, ...next, bytes: downloadRange(node, next.start, next.end) }
-      ahead.bytes.catch(() => {}) // a failed read-ahead is fetched again on request
+  const s = getStream(node)
+  const firstBlock = Math.floor(r.start / STREAM_BLOCK)
+  const len = r.end - r.start + 1
+  if (len <= PROBE_MAX && !s.blocks.get(firstBlock)?.bytes) {
+    const ctrl = new AbortController()
+    s.probes.add(ctrl)
+    try {
+      const bytes = await fetchRange(s, r.start, r.end, ctrl.signal)
+      if (active === s) schedulePrefetch(s, firstBlock)
+      return port.postMessage({ ...r, size: node.size, type: mimeType(node.name), bytes }, [bytes.buffer])
+    } catch (e) {
+      return port.postMessage({ error: String(e?.message || e) })
+    } finally {
+      s.probes.delete(ctrl)
     }
-    port.postMessage({ ...r, size: node.size, type: mimeType(node.name), bytes }, [bytes.buffer])
+  }
+  let end = r.end
+  const blockEnd = Math.min(node.size - 1, (firstBlock + 1) * STREAM_BLOCK - 1)
+  const fullReq = parseRange(data.range, node.size, node.size)
+  if (
+    fullReq && fullReq.end > r.end && end > blockEnd &&
+    blockEnd - r.start + 1 >= MIN_EARLY_SLICE &&
+    s.blocks.get(firstBlock)?.bytes && !s.blocks.get(firstBlock + 1)?.bytes
+  ) {
+    end = blockEnd
+  }
+  const lastBlock = Math.floor(end / STREAM_BLOCK)
+  cancelStalePrefetches(s, firstBlock, lastBlock + STREAM_AHEAD)
+  const entries = []
+  let needNetwork = false
+  for (let idx = firstBlock; idx <= lastBlock; idx++) {
+    const entry = loadBlock(s, idx, false)
+    if (entry.bytes === null) needNetwork = true
+    entries.push(entry)
+  }
+  if (needNetwork) s.demand++
+  try {
+    const buffers = await Promise.all(entries.map(e => e.bytes ?? e.promise))
+    const outLen = end - r.start + 1
+    let bytes
+    if (entries.length === 1) {
+      const offset = r.start - firstBlock * STREAM_BLOCK
+      bytes = buffers[0].slice(offset, offset + outLen)
+    } else {
+      bytes = new Uint8Array(outLen)
+      let pos = 0
+      for (let i = 0; i < buffers.length; i++) {
+        const idx = firstBlock + i
+        const bStart = idx * STREAM_BLOCK
+        const sliceFrom = i === 0 ? r.start - bStart : 0
+        const sliceTo = Math.min(buffers[i].length, sliceFrom + (outLen - pos))
+        bytes.set(buffers[i].subarray(sliceFrom, sliceTo), pos)
+        pos += sliceTo - sliceFrom
+      }
+    }
+    if (active === s) schedulePrefetch(s, lastBlock + 1)
+    port.postMessage({ start: r.start, end, size: node.size, type: mimeType(node.name), bytes }, [bytes.buffer])
   } catch (e) {
     port.postMessage({ error: String(e?.message || e) })
+  } finally {
+    if (needNetwork) releaseDemand(s)
   }
 }
 
-export function downloadRange(node, start, end) {
-  return new Promise((resolve, reject) => {
-    const out = new Uint8Array(end - start + 1)
-    let pos = 0
-    // megajs's default of 4 parallel connections: one MEGA connection is too slow for 4K at double speed
-    const stream = node.download({ start, end })
-    stream.on('data', c => {
-      if (pos < out.length) out.set(c.subarray(0, out.length - pos), pos)
-      pos += c.length
-    })
-    stream.on('error', reject)
-    stream.on('end', () => (pos >= out.length ? resolve(out) : reject(new Error('range incomplete'))))
-  })
+export function downloadRange(node, start, end, signal) {
+  const s = active?.node === node ? active : { node, url: null, resolvedUrl: null, key: null, resolvedKey: null }
+  return fetchRange(s, start, end, signal)
 }
 
 export async function uploadChanges(dataDir, events, name = newChangeName()) {

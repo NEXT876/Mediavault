@@ -1,3 +1,4 @@
+import { createCipheriv } from 'node:crypto'
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { File as MegaFile, MutableFile, encrypt } from './vendor/megajs-1.3.9.mjs'
@@ -56,58 +57,73 @@ test('a large video is uploaded in pieces, byte for byte', async () => {
   assert.ok(cipher().equals(expected))
 })
 
-test('a range of a video is downloaded and decrypted through megajs', async () => {
+function makeEncryptedHelper(keySeed = 7) {
+  const aesKey = Buffer.alloc(16, keySeed)
+  const nonce = Buffer.alloc(8, keySeed + 1)
+  const mac = Buffer.alloc(8, keySeed + 2)
+  const nodeKey = Buffer.alloc(32)
+  for (let i = 0; i < 8; i++) nodeKey[i] = aesKey[i] ^ nonce[i]
+  for (let i = 8; i < 16; i++) nodeKey[i] = aesKey[i] ^ mac[i - 8]
+  nonce.copy(nodeKey, 16)
+  mac.copy(nodeKey, 24)
+  const plainSlice = (a, b) => {
+    const buf = Buffer.allocUnsafe(b - a + 1)
+    for (let i = 0; i < buf.length; i++) {
+      const p = a + i
+      buf[i] = (p * 13 + (p >> 12)) & 255
+    }
+    return buf
+  }
+  const cipherSlice = (a, b) => {
+    const align = a - (a % 16)
+    const iv = Buffer.alloc(16)
+    nonce.copy(iv, 0)
+    iv.writeBigUInt64BE(BigInt(align / 16), 8)
+    const cipher = createCipheriv('aes-128-ctr', aesKey, iv)
+    const out = cipher.update(plainSlice(align, b))
+    return out.subarray(a - align)
+  }
+  return { nodeKey, plainSlice, cipherSlice }
+}
+
+test('a range of a video is downloaded and decrypted through WebCrypto AES-CTR', async () => {
   const { downloadRange } = await import('./mega.js')
-  const plain = Buffer.from(Uint8Array.from({ length: 5000 }, (_, i) => (i * 13) & 255))
-  const key = Buffer.alloc(24, 3)
-  const enc = encrypt(key)
-  const cipher = await new Promise(res => {
-    const parts = []
-    enc.on('data', d => parts.push(d)).on('end', () => res(Buffer.concat(parts)))
-    enc.end(plain)
-  })
+  const total = 1_300_000
+  const { nodeKey, plainSlice, cipherSlice } = makeEncryptedHelper(3)
   const node = Object.create(MegaFile.prototype)
   Object.assign(node, {
-    key: enc.key, nodeId: 'n', size: plain.length,
+    key: nodeKey, nodeId: 'n', size: total,
     api: {
-      request(req, cb) { cb(null, { g: 'https://dl', s: plain.length }) },
+      request(req, cb) { cb(null, { g: 'https://dl', s: total }) },
       async fetch(url) {
         const [a, b] = url.split('/').pop().split('-').map(Number)
-        const body = cipher.subarray(a, b + 1)
-        return new Response(body)
+        return new Response(cipherSlice(a, b))
       },
     },
   })
-  for (const [s, e] of [[0, 1], [17, 4111], [4990, 4999]]) {
-    assert.ok(Buffer.from(await downloadRange(node, s, e)).equals(plain.subarray(s, e + 1)), `${s}-${e}`)
+  for (const [s, e] of [[0, 0], [0, 1], [17, 4111], [4990, 4999], [17, 1_200_016]]) {
+    assert.ok(Buffer.from(await downloadRange(node, s, e)).equals(plainSlice(s, e)), `${s}-${e}`)
   }
 })
 
-test('streaming fetches the next piece while the current one plays', async () => {
-  const { answerRange, streamUrl } = await import('./mega.js')
-  const size = 9 << 20 // three pieces of a streamed video
-  const plain = Buffer.from(Uint8Array.from({ length: size }, (_, i) => (i * 13) & 255))
-  const key = Buffer.alloc(24, 7)
-  const enc = encrypt(key)
-  const cipher = await new Promise(res => {
-    const parts = []
-    enc.on('data', d => parts.push(d)).on('end', () => res(Buffer.concat(parts)))
-    enc.end(plain)
-  })
+test('streaming prefetches multiple blocks ahead over parallel connections', async () => {
+  const { answerRange, streamUrl, stopStream, STREAM_BLOCK } = await import('./mega.js')
+  const size = 5 * STREAM_BLOCK
+  const { nodeKey, plainSlice, cipherSlice } = makeEncryptedHelper(7)
   const fetched = []
   let open = 0, mostOpen = 0
   const node = Object.create(MegaFile.prototype)
   Object.assign(node, {
-    key: enc.key, nodeId: 'big', name: 'v.mov', size,
+    key: nodeKey, nodeId: 'big', name: 'v.mov', size,
     api: {
       request(req, cb) { cb(null, { g: 'https://dl', s: size }) },
       async fetch(url) {
         const [a, b] = url.split('/').pop().split('-').map(Number)
         fetched.push(a)
         mostOpen = Math.max(mostOpen, ++open)
-        await new Promise(r => setTimeout(r, 1))
+        await new Promise(r => setTimeout(r, 2))
         open--
-        return new Response(cipher.subarray(a, b + 1))
+        return new Response(cipherSlice(a, b))
       },
     },
   })
@@ -116,13 +132,167 @@ test('streaming fetches the next piece while the current one plays', async () =>
     assert.ok(streamUrl(node))
     const answer = range => new Promise(resolve => answerRange({ id: 'big', range }, { postMessage: resolve }))
     const first = await answer('bytes=0-')
-    assert.ok(fetched.some(a => a >= 4 << 20)) // the second piece is already on its way
+    assert.ok(Buffer.from(first.bytes).equals(plainSlice(first.start, first.end)))
+    for (let i = 0; i < 50 && !fetched.some(a => a >= 2 * STREAM_BLOCK); i++) await new Promise(r => setTimeout(r, 10))
+    assert.ok(fetched.some(a => a >= STREAM_BLOCK))
+    assert.ok(fetched.some(a => a >= 2 * STREAM_BLOCK))
     const second = await answer(`bytes=${first.end + 1}-`)
-    assert.ok(Buffer.from(second.bytes).equals(plain.subarray(second.start, second.end + 1)))
-    assert.ok(fetched.some(a => a >= 8 << 20)) // served from the read-ahead, the third one started
-    assert.equal(fetched.filter(a => a === 4 << 20).length, 1) // the second piece was not fetched twice
+    assert.ok(Buffer.from(second.bytes).equals(plainSlice(second.start, second.end)))
+    assert.equal(fetched.filter(a => a === STREAM_BLOCK).length, 1)
     assert.ok(mostOpen > 1, 'pieces load over several connections at once')
   } finally {
+    stopStream()
+    delete globalThis.navigator.serviceWorker
+  }
+})
+
+test('Safari range pattern hits cache, isolates transferred buffers, and crosses blocks cleanly', async () => {
+  const { answerRange, streamUrl, stopStream, STREAM_BLOCK } = await import('./mega.js')
+  const size = 3 * STREAM_BLOCK
+  const { nodeKey, plainSlice, cipherSlice } = makeEncryptedHelper(11)
+  const fetched = []
+  const node = Object.create(MegaFile.prototype)
+  Object.assign(node, {
+    key: nodeKey, nodeId: 'safari', name: 'clip.mov', size,
+    api: {
+      request(req, cb) { cb(null, { g: 'https://dl', s: size }) },
+      async fetch(url) {
+        const [a, b] = url.split('/').pop().split('-').map(Number)
+        fetched.push([a, b])
+        return new Response(cipherSlice(a, b))
+      },
+    },
+  })
+  Object.defineProperty(globalThis.navigator, 'serviceWorker', { value: { controller: {} }, configurable: true })
+  try {
+    assert.ok(streamUrl(node))
+    const answer = async range => {
+      const res = await new Promise(resolve => answerRange({ id: 'safari', range }, { postMessage: resolve }))
+      const copy = Buffer.from(res.bytes)
+      // Simulate MessageChannel buffer transfer: cached blocks must never share this buffer.
+      structuredClone(res.bytes, { transfer: [res.bytes.buffer] })
+      return { ...res, copy }
+    }
+    const probe = await answer('bytes=0-1')
+    assert.ok(probe.copy.equals(plainSlice(0, 1)))
+    for (const [s, e] of [[0, 65535], [65536, 131071], [131072, STREAM_BLOCK - 1]]) {
+      const r = await answer(`bytes=${s}-${e}`)
+      assert.ok(r.copy.equals(plainSlice(s, e)), `${s}-${e}`)
+    }
+    const cross = await answer(`bytes=${STREAM_BLOCK - 100}-${STREAM_BLOCK + 100}`)
+    assert.ok(cross.copy.equals(plainSlice(STREAM_BLOCK - 100, STREAM_BLOCK + 100)))
+    const replay = await answer('bytes=0-65535')
+    assert.ok(replay.copy.equals(plainSlice(0, 65535)))
+    assert.equal(fetched.filter(([a]) => a === (512 << 10)).length, 1)
+  } finally {
+    stopStream()
+    delete globalThis.navigator.serviceWorker
+  }
+})
+
+test('stream caches MEGA download URL and refreshes once on 403', async () => {
+  const { answerRange, streamUrl, stopStream, STREAM_BLOCK } = await import('./mega.js')
+  const size = 3 * STREAM_BLOCK
+  const { nodeKey, plainSlice, cipherSlice } = makeEncryptedHelper(19)
+  let urlRequests = 0
+  let expireOnce = false
+  const node = Object.create(MegaFile.prototype)
+  Object.assign(node, {
+    key: nodeKey, nodeId: 'url', name: 'u.mp4', size,
+    api: {
+      request(req, cb) {
+        urlRequests++
+        cb(null, { g: urlRequests === 1 ? 'https://dl1' : 'https://dl2', s: size })
+      },
+      async fetch(url) {
+        if (expireOnce && url.startsWith('https://dl1/')) return new Response(null, { status: 403 })
+        const [a, b] = url.split('/').pop().split('-').map(Number)
+        return new Response(cipherSlice(a, b))
+      },
+    },
+  })
+  Object.defineProperty(globalThis.navigator, 'serviceWorker', { value: { controller: {} }, configurable: true })
+  try {
+    assert.ok(streamUrl(node))
+    const answer = range => new Promise(resolve => answerRange({ id: 'url', range }, { postMessage: resolve }))
+    const b0 = await answer('bytes=0-')
+    assert.ok(Buffer.from(b0.bytes).equals(plainSlice(b0.start, b0.end)))
+    const b1 = await answer(`bytes=${STREAM_BLOCK}-`)
+    assert.ok(Buffer.from(b1.bytes).equals(plainSlice(b1.start, b1.end)))
+    assert.equal(urlRequests, 1)
+    expireOnce = true
+    const b2 = await answer(`bytes=${2 * STREAM_BLOCK}-`)
+    assert.ok(Buffer.from(b2.bytes).equals(plainSlice(b2.start, b2.end)))
+    assert.equal(urlRequests, 2)
+  } finally {
+    stopStream()
+    delete globalThis.navigator.serviceWorker
+  }
+})
+
+test('seek aborts stale prefetches, LRU bounds memory, and stopStream aborts active fetches', async () => {
+  const { answerRange, streamUrl, stopStream, STREAM_BLOCK, STREAM_MAX_BLOCKS } = await import('./mega.js')
+  const totalBlocks = STREAM_MAX_BLOCKS + 10
+  const size = totalBlocks * STREAM_BLOCK
+  const { nodeKey, plainSlice, cipherSlice } = makeEncryptedHelper(23)
+  let delayMs = 0
+  const abortedOffsets = []
+  const fetchedOffsets = []
+  const node = Object.create(MegaFile.prototype)
+  Object.assign(node, {
+    key: nodeKey, nodeId: 'seek', name: 'long.mp4', size,
+    api: {
+      request(req, cb) { cb(null, { g: 'https://dl', s: size }) },
+      async fetch(url, opts) {
+        const [a, b] = url.split('/').pop().split('-').map(Number)
+        fetchedOffsets.push(a)
+        if (delayMs > 0) {
+          await new Promise((resolve, reject) => {
+            const onAbort = () => { clearTimeout(t); abortedOffsets.push(a); reject(new DOMException('Aborted', 'AbortError')) }
+            const t = setTimeout(() => { opts?.signal?.removeEventListener('abort', onAbort); resolve() }, delayMs)
+            opts?.signal?.addEventListener('abort', onAbort, { once: true })
+          })
+        }
+        return new Response(cipherSlice(a, b))
+      },
+    },
+  })
+  Object.defineProperty(globalThis.navigator, 'serviceWorker', { value: { controller: {} }, configurable: true })
+  try {
+    assert.ok(streamUrl(node))
+    const answer = range => new Promise(resolve => answerRange({ id: 'seek', range }, { postMessage: resolve }))
+    // 1. Seek cancels stale in-flight prefetch.
+    const r0 = await answer('bytes=0-')
+    assert.ok(Buffer.from(r0.bytes).equals(plainSlice(r0.start, r0.end)))
+    delayMs = 80
+    await new Promise(r => setTimeout(r, 10)) // let slow prefetch start on block 1..2
+    const farBlock = STREAM_MAX_BLOCKS + 4
+    const rFar = await answer(`bytes=${farBlock * STREAM_BLOCK}-${farBlock * STREAM_BLOCK + 1023}`)
+    assert.ok(Buffer.from(rFar.bytes).equals(plainSlice(rFar.start, rFar.end)))
+    assert.ok(abortedOffsets.some(a => a >= STREAM_BLOCK && a < farBlock * STREAM_BLOCK), 'stale prefetch aborted on seek')
+
+    // 2. LRU caps cached blocks to STREAM_MAX_BLOCKS: reading > STREAM_MAX_BLOCKS evicts block 0.
+    delayMs = 0
+    for (let i = 0; i <= STREAM_MAX_BLOCKS + 1; i++) {
+      const off = i * STREAM_BLOCK
+      const r = await answer(`bytes=${off}-${off + 63}`)
+      assert.ok(Buffer.from(r.bytes).equals(plainSlice(r.start, r.end)))
+    }
+    const beforeReRead = fetchedOffsets.filter(a => a === 0).length
+    const rEvicted = await answer('bytes=0-63')
+    assert.ok(Buffer.from(rEvicted.bytes).equals(plainSlice(0, 63)))
+    assert.equal(fetchedOffsets.filter(a => a === 0).length, beforeReRead + 1, 'evicted oldest block is re-fetched')
+
+    // 3. stopStream() aborts in-flight prefetch.
+    abortedOffsets.length = 0
+    delayMs = 100
+    const nextIdx = STREAM_MAX_BLOCKS + 3
+    await answer(`bytes=${nextIdx * STREAM_BLOCK}-${nextIdx * STREAM_BLOCK + 63}`)
+    await new Promise(r => setTimeout(r, 10))
+    stopStream()
+    assert.ok(abortedOffsets.length > 0, 'stopStream aborts in-flight prefetch')
+  } finally {
+    stopStream()
     delete globalThis.navigator.serviceWorker
   }
 })

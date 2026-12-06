@@ -1,4 +1,4 @@
-import { login, restoreSession, logout, getFile, streamUrl, answerRange, STREAM_MIN, cachedThumb, makeThumb, exportThumb, trash, upload, epoch, findLibrary, loadExport } from './mega.js'
+import { login, restoreSession, logout, getFile, streamUrl, stopStream, answerRange, STREAM_MIN, cachedThumb, makeThumb, exportThumb, trash, upload, epoch, findLibrary, loadExport } from './mega.js'
 import { mediaKind, showsAsImage, knownContent, collectMedia, listFolders, sortEntries, isNetworkError, scoreTier, reloadOnReturn } from './logic.js'
 import * as scores from './scores.js'
 import { showRating, render as renderRating } from './rating.js'
@@ -376,7 +376,10 @@ let token = 0
 let ctrl = null // aborts the download of the item the viewer left
 
 function clearMedia() {
+  const v = $('vmedia').querySelector('video')
   $('vmedia').replaceChildren()
+  if (v) { v.onerror = null; v.pause(); v.removeAttribute('src'); v.load() }
+  stopStream()
   if (viewUrl) URL.revokeObjectURL(viewUrl)
   viewUrl = null
 }
