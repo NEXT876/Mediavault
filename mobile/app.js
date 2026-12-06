@@ -1,5 +1,5 @@
 import { login, restoreSession, logout, getFile, streamUrl, answerRange, STREAM_MIN, cachedThumb, makeThumb, exportThumb, trash, upload, epoch, findLibrary, loadExport } from './mega.js'
-import { mediaKind, showsAsImage, knownContent, collectMedia, listFolders, sortEntries, isNetworkError, scoreTier } from './logic.js'
+import { mediaKind, showsAsImage, knownContent, collectMedia, listFolders, sortEntries, isNetworkError, scoreTier, reloadOnReturn } from './logic.js'
 import * as scores from './scores.js'
 import { showRating, render as renderRating } from './rating.js'
 import * as random from './random.js'
@@ -301,6 +301,11 @@ async function keepAwake() {
   if (uploads.running && !document.hidden) wake = await navigator.wakeLock?.request('screen').catch(() => null)
 }
 document.addEventListener('visibilitychange', keepAwake)
+let hiddenAt = 0
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) hiddenAt = Date.now()
+  else if (hiddenAt && reloadOnReturn(Date.now() - hiddenAt, uploads.running || shown != null)) location.reload()
+})
 const inFront = () => new Promise(resolve => {
   if (!document.hidden) return resolve()
   document.addEventListener('visibilitychange', function back() {

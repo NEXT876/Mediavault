@@ -2,7 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import {
   mediaKind, showsAsImage, fingerprint, fingerprintTime, videoKey, contentKey, parseRange, knownContent, mimeType, collectMedia, listFolders, sortEntries, uniqueName, isNetworkError,
-  DATA_DIR, relPath, applyEvents, scoreTier, smartWeight, pickRandom, targetAngle, randomPool, parseEntries, contrastColor, labelFlipped, liveBatches,
+  DATA_DIR, relPath, applyEvents, scoreTier, smartWeight, pickRandom, targetAngle, randomPool, parseEntries, contrastColor, labelFlipped, liveBatches, reloadOnReturn, RELOAD_AFTER,
 } from './logic.js'
 
 test('mediaKind', () => {
@@ -224,4 +224,10 @@ test('a video picked again in another encoding is known by name and recording ti
   assert.ok(!known.has(videoKey('ScreenRecording_1.mov', t + 3600))) // another recording with the same name
   assert.equal(videoKey('IMG_1.jpeg', t), '') // pictures keep the exact content check
   assert.equal(videoKey('a.mov', 0), '')
+})
+
+test('reloadOnReturn starts over after a longer break unless busy', () => {
+  assert.equal(reloadOnReturn(RELOAD_AFTER - 1, false), false) // a quick app switch keeps the page
+  assert.equal(reloadOnReturn(RELOAD_AFTER, false), true)
+  assert.equal(reloadOnReturn(10 * RELOAD_AFTER, true), false) // an upload or an open video is not cut off
 })
