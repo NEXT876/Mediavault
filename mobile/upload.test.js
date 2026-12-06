@@ -191,8 +191,8 @@ test('Safari range pattern hits cache, isolates transferred buffers, and crosses
 })
 
 test('stream caches MEGA download URL and refreshes once on 403', async () => {
-  const { answerRange, streamUrl, stopStream, STREAM_BLOCK } = await import('./mega.js')
-  const size = 3 * STREAM_BLOCK
+  const { answerRange, streamUrl, stopStream, STREAM_BLOCK, STREAM_AHEAD } = await import('./mega.js')
+  const size = (STREAM_AHEAD + 4) * STREAM_BLOCK
   const { nodeKey, plainSlice, cipherSlice } = makeEncryptedHelper(19)
   let urlRequests = 0
   let expireOnce = false
@@ -221,9 +221,55 @@ test('stream caches MEGA download URL and refreshes once on 403', async () => {
     assert.ok(Buffer.from(b1.bytes).equals(plainSlice(b1.start, b1.end)))
     assert.equal(urlRequests, 1)
     expireOnce = true
-    const b2 = await answer(`bytes=${2 * STREAM_BLOCK}-`)
-    assert.ok(Buffer.from(b2.bytes).equals(plainSlice(b2.start, b2.end)))
+    const far = (STREAM_AHEAD + 1) * STREAM_BLOCK
+    const bFar = await answer(`bytes=${far}-`)
+    assert.ok(Buffer.from(bFar.bytes).equals(plainSlice(bFar.start, bFar.end)))
     assert.equal(urlRequests, 2)
+  } finally {
+    stopStream()
+    delete globalThis.navigator.serviceWorker
+  }
+})
+
+test('streamUrl warms up the tail block (.mov moov) and tail reads do not cancel start prefetches', async () => {
+  const { answerRange, streamUrl, stopStream, STREAM_BLOCK, STREAM_AHEAD } = await import('./mega.js')
+  const totalBlocks = STREAM_AHEAD + 6
+  const size = totalBlocks * STREAM_BLOCK
+  const { nodeKey, plainSlice, cipherSlice } = makeEncryptedHelper(29)
+  const fetched = []
+  const aborted = []
+  const node = Object.create(MegaFile.prototype)
+  Object.assign(node, {
+    key: nodeKey, nodeId: 'mov', name: 'iphone.mov', size,
+    api: {
+      request(req, cb) { cb(null, { g: 'https://dl', s: size }) },
+      async fetch(url, opts) {
+        const [a, b] = url.split('/').pop().split('-').map(Number)
+        fetched.push(a)
+        await new Promise((resolve, reject) => {
+          const onAbort = () => { clearTimeout(t); aborted.push(a); reject(new DOMException('Aborted', 'AbortError')) }
+          const t = setTimeout(() => { opts?.signal?.removeEventListener('abort', onAbort); resolve() }, 5)
+          opts?.signal?.addEventListener('abort', onAbort, { once: true })
+        })
+        return new Response(cipherSlice(a, b))
+      },
+    },
+  })
+  Object.defineProperty(globalThis.navigator, 'serviceWorker', { value: { controller: {} }, configurable: true })
+  try {
+    assert.ok(streamUrl(node))
+    const tailStart = (totalBlocks - 1) * STREAM_BLOCK
+    for (let i = 0; i < 40 && !fetched.some(a => a >= tailStart); i++) await new Promise(r => setTimeout(r, 5))
+    assert.ok(fetched.some(a => a >= tailStart), 'tail block warmed up before first range request')
+    const answer = range => new Promise(resolve => answerRange({ id: 'mov', range }, { postMessage: resolve }))
+    // Simulate Safari reading header, jumping to EOF moov, then returning to start of mdat.
+    const head = await answer('bytes=0-65535')
+    assert.ok(Buffer.from(head.bytes).equals(plainSlice(0, 65535)))
+    const moov = await answer(`bytes=${size - 65536}-${size - 1}`)
+    assert.ok(Buffer.from(moov.bytes).equals(plainSlice(size - 65536, size - 1)))
+    assert.equal(aborted.length, 0, 'tail moov read must not abort start prefetches')
+    const play = await answer(`bytes=48-${STREAM_BLOCK - 1}`)
+    assert.ok(Buffer.from(play.bytes).equals(plainSlice(48, STREAM_BLOCK - 1)))
   } finally {
     stopStream()
     delete globalThis.navigator.serviceWorker
