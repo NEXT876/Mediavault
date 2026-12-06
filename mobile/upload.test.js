@@ -183,7 +183,40 @@ test('Safari range pattern hits cache, isolates transferred buffers, and crosses
     assert.ok(cross.copy.equals(plainSlice(STREAM_BLOCK - 100, STREAM_BLOCK + 100)))
     const replay = await answer('bytes=0-65535')
     assert.ok(replay.copy.equals(plainSlice(0, 65535)))
-    assert.equal(fetched.filter(([a]) => a === (512 << 10)).length, 1)
+    assert.equal(fetched.filter(([a]) => a === (1 << 20)).length, 1)
+  } finally {
+    stopStream()
+    delete globalThis.navigator.serviceWorker
+  }
+})
+
+test('open-ended ranges coalesce contiguous cached blocks up to STREAM_SERVE_MAX', async () => {
+  const { answerRange, streamUrl, stopStream, STREAM_BLOCK, STREAM_SERVE_MAX } = await import('./mega.js')
+  const size = 6 * STREAM_BLOCK
+  const { nodeKey, plainSlice, cipherSlice } = makeEncryptedHelper(31)
+  let fetches = 0
+  const node = Object.create(MegaFile.prototype)
+  Object.assign(node, {
+    key: nodeKey, nodeId: 'coal', name: 'fast.mov', size,
+    api: {
+      request(req, cb) { cb(null, { g: 'https://dl', s: size }) },
+      async fetch(url) {
+        const [a, b] = url.split('/').pop().split('-').map(Number)
+        fetches++
+        return new Response(cipherSlice(a, b))
+      },
+    },
+  })
+  Object.defineProperty(globalThis.navigator, 'serviceWorker', { value: { controller: {} }, configurable: true })
+  try {
+    assert.ok(streamUrl(node))
+    // Wait until all 6 blocks (2 x 1 MiB sub-chunks each) have been fetched and decrypted.
+    for (let i = 0; i < 100 && fetches < 12; i++) await new Promise(r => setTimeout(r, 10))
+    await new Promise(r => setTimeout(r, 30))
+    const answer = range => new Promise(resolve => answerRange({ id: 'coal', range }, { postMessage: resolve }))
+    const res = await answer('bytes=0-')
+    assert.equal(res.bytes.byteLength, STREAM_SERVE_MAX)
+    assert.ok(Buffer.from(res.bytes).equals(plainSlice(0, STREAM_SERVE_MAX - 1)))
   } finally {
     stopStream()
     delete globalThis.navigator.serviceWorker
