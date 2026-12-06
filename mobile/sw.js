@@ -17,15 +17,41 @@ async function serve(e, id) {
     const r = await ask(client, { kind: 'range', id, range })
     if (r.error) continue
     if (r.invalid) return new Response(null, { status: 416, headers: { 'Content-Range': `bytes */${r.size}` } })
-    return new Response(r.bytes, {
-      status: 206,
-      headers: {
-        'Content-Type': r.type,
-        'Content-Length': String(r.bytes.byteLength),
-        'Content-Range': `bytes ${r.start}-${r.end}/${r.size}`,
-        'Accept-Ranges': 'bytes',
+    const fullEnd = r.fullEnd ?? r.end
+    const headers = {
+      'Content-Type': r.type,
+      'Content-Length': String(fullEnd - r.start + 1),
+      'Content-Range': `bytes ${r.start}-${fullEnd}/${r.size}`,
+      'Accept-Ranges': 'bytes',
+    }
+    if (r.end >= fullEnd) return new Response(r.bytes, { status: 206, headers })
+    // Stream the full requested range inside one continuous 206 response so AVFoundation
+    // does not stall at truncated-response boundaries while pulling from the page's cache.
+    let pos = r.end + 1
+    let cancelled = false
+    const stream = new ReadableStream({
+      start(controller) {
+        controller.enqueue(r.bytes)
+        if (pos > fullEnd) controller.close()
       },
+      async pull(controller) {
+        if (cancelled || pos > fullEnd) {
+          if (!cancelled) controller.close()
+          return
+        }
+        const next = await ask(client, { kind: 'range', id, range: `bytes=${pos}-${fullEnd}` })
+        if (cancelled) return
+        if (next.error || next.invalid || !next.bytes?.byteLength) {
+          controller.error(new Error(next.error || 'stream interrupted'))
+          return
+        }
+        pos = next.end + 1
+        controller.enqueue(next.bytes)
+        if (pos > fullEnd) controller.close()
+      },
+      cancel() { cancelled = true },
     })
+    return new Response(stream, { status: 206, headers })
   }
   return new Response(null, { status: 404 })
 }
