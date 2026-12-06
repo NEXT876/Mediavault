@@ -420,6 +420,7 @@ async function openNode(node) {
   clearMedia()
   $('again').hidden = !random.active()
   $('viewer').hidden = false
+  document.documentElement.classList.add('viewing')
   $('vmsg').hidden = true
   chrome(true)
   scores.record(node, 'view') // viewing on the phone counts
@@ -480,6 +481,7 @@ function closeViewer() {
   clearMedia()
   showRating(null)
   $('viewer').hidden = true
+  document.documentElement.classList.remove('viewing')
 }
 
 // ---- video bar ----
