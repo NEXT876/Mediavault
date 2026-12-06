@@ -1,6 +1,6 @@
 // megajs 1.3.9 is vendored (mobile/vendor): the MEGA session must not depend on code a CDN serves at runtime.
 import { Storage } from './vendor/megajs-1.3.9.mjs'
-import { DATA_DIR, contentKey, fingerprint, fingerprintFile, mimeType, videoKey, parseRange, showsAsImage, uniqueName } from './logic.js'
+import { DATA_DIR, contentKey, fingerprint, fingerprintFile, isBlankFrame, mimeType, videoKey, parseRange, showsAsImage, uniqueName } from './logic.js'
 
 const THUMB_EDGE = 300
 let persisted = false
@@ -51,8 +51,12 @@ export async function logout() {
 }
 
 async function cacheGet(cacheName, key) {
-  const hit = await (await caches.open(cacheName)).match(key)
-  return hit ? hit.blob() : null
+  try {
+    const hit = await (await caches.open(cacheName)).match(key)
+    return hit ? await hit.blob() : null
+  } catch {
+    return null
+  }
 }
 
 async function cachePut(cacheName, key, blob, gen) {
@@ -97,12 +101,14 @@ export async function trash(node) {
   if (i >= 0) parent.children.splice(i, 1)
   node.parent = bin
   bin?.children?.push(node)
-  for (const [name, key] of [['mv-files', './f/'], ['mv-thumbs', './t/'], ['mv-thumbs', './p/']]) {
+  for (const [name, key] of [['mv-files', './f/'], ['mv-thumbs', './t/'], ['mv-thumbs', './v/'], ['mv-thumbs', './p/']]) {
     await caches.open(name).then(c => c.delete(key + node.nodeId)).catch(() => {})
   }
 }
 
-export const cachedThumb = node => cacheGet('mv-thumbs', './t/' + node.nodeId)
+const thumbKey = node => (showsAsImage(node.name) ? './t/' : './v/') + node.nodeId
+
+export const cachedThumb = node => cacheGet('mv-thumbs', thumbKey(node))
 
 async function drawable(node, blob) {
   if (showsAsImage(node.name)) {
@@ -114,29 +120,42 @@ async function drawable(node, blob) {
   video.muted = true
   video.playsInline = true
   video.preload = 'auto'
+  const release = () => {
+    video.onerror = video.onseeked = video.onloadedmetadata = video.onloadeddata = video.oncanplay = null
+    video.pause()
+    video.removeAttribute('src')
+    video.load()
+    URL.revokeObjectURL(url)
+  }
   let timer
   try {
     await new Promise((resolve, reject) => {
       timer = setTimeout(() => reject(new Error('video thumbnail timeout')), 10000)
       video.onerror = () => reject(new Error('video load failed'))
+      video.onseeked = resolve
       // iOS decodes no frame of a never-played video, so the canvas stays black: play (muted) once, then seek
       video.onloadedmetadata = () => video.play().catch(() => {}).then(() => {
         video.pause()
         try {
-          video.currentTime = Number.isFinite(video.duration) ? Math.min(2, video.duration / 2) : 0
+          const target = Number.isFinite(video.duration) && video.duration > 0 ? Math.min(2, video.duration / 2) : 0
+          if (Math.abs(target - video.currentTime) < 1e-3) {
+            if (video.readyState >= 2) resolve()
+            else video.onloadeddata = video.oncanplay = resolve
+          } else {
+            video.currentTime = target
+          }
         } catch (e) { reject(e) }
       })
-      video.onseeked = resolve
       video.src = url
     })
     if (!video.videoWidth || !video.videoHeight) throw new Error('video has no frame')
   } catch (e) {
-    URL.revokeObjectURL(url)
+    release()
     throw e
   } finally {
     clearTimeout(timer)
   }
-  return { source: video, w: video.videoWidth, h: video.videoHeight, done: () => URL.revokeObjectURL(url) }
+  return { source: video, w: video.videoWidth, h: video.videoHeight, done: release }
 }
 
 export async function makeThumb(node, blob) {
@@ -147,10 +166,14 @@ export async function makeThumb(node, blob) {
     const canvas = document.createElement('canvas')
     canvas.width = Math.max(1, Math.round(d.w * scale))
     canvas.height = Math.max(1, Math.round(d.h * scale))
-    canvas.getContext('2d').drawImage(d.source, 0, 0, canvas.width, canvas.height)
+    const ctx = canvas.getContext('2d')
+    ctx.drawImage(d.source, 0, 0, canvas.width, canvas.height)
+    if (!showsAsImage(node.name) && isBlankFrame(ctx.getImageData(0, 0, canvas.width, canvas.height).data)) {
+      throw new Error('video frame is blank')
+    }
     const thumb = await new Promise(res => canvas.toBlob(res, 'image/jpeg', 0.8))
     if (!thumb) throw new Error('thumbnail encoding failed')
-    await cachePut('mv-thumbs', './t/' + node.nodeId, thumb, gen)
+    await cachePut('mv-thumbs', thumbKey(node), thumb, gen)
     return thumb
   } finally {
     d.done()
@@ -201,15 +224,17 @@ export function findLibrary(folder) {
 }
 
 // The PC's preview of a video (`name` from its export item) in _MediaVault/thumbs; null when MEGA has not synced it.
-// The PC's preview of a video, cached apart from the phone's own (./t/), so it wins over a black or
-// broken frame the phone grabbed itself.
+// The PC's preview of a video, cached apart from the phone's own (./v/), so it wins over a frame
+// the phone grabbed itself.
 export async function exportThumb(dataDir, name, node) {
   const gen = generation
   const cached = await cacheGet('mv-thumbs', './p/' + node.nodeId)
   if (cached) return cached
   const file = childDir(dataDir, 'thumbs')?.children?.find(n => !n.directory && n.name === name)
   if (!file) return null
-  const thumb = new Blob([await file.downloadBuffer({})], { type: 'image/webp' })
+  const buf = await file.downloadBuffer({})
+  if (!buf?.byteLength) return null
+  const thumb = new Blob([buf], { type: 'image/webp' })
   await cachePut('mv-thumbs', './p/' + node.nodeId, thumb, gen)
   return thumb
 }

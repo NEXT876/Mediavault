@@ -94,8 +94,8 @@ async function loadLibrary(folder) {
   if (!found || data) applyTheme(data?.theme)
   scores.activate(state.lib)
   state.tiles.forEach(refreshTile)
-  // tiles drawn before the export arrived show ▶ or the phone's own frame; retry those the PC has a preview for
-  state.tiles.forEach(t => { if (!t.pcThumb && scores.item(t.node)?.thumb) loadTile(t) })
+  // tiles drawn before the export arrived show ▶ or the phone's own frame; retry visible ones the PC has a preview for
+  state.tiles.forEach(t => { if (t.seen && !t.pcThumb && scores.item(t.node)?.thumb) enqueue(t) })
   renderMore(); wheel.refresh()
 }
 
@@ -162,16 +162,25 @@ const observer = new IntersectionObserver(items => {
   for (const it of items) {
     if (!it.isIntersecting) continue
     observer.unobserve(it.target)
-    queue.push(it.target)
+    it.target.seen = true
+    enqueue(it.target)
   }
-  pump()
 }, { rootMargin: '200px' })
 const queue = []
 let running = 0
 
+function enqueue(tile) {
+  if (tile.queued) return
+  tile.queued = true
+  queue.push(tile)
+  pump()
+}
+
 function pump() {
   while (running < 2 && queue.length) {
     const tile = queue.shift()
+    tile.queued = false
+    if (!tile.isConnected) continue
     running++
     loadTile(tile).finally(() => { running--; pump() })
   }
@@ -182,6 +191,7 @@ function setThumb(tile, blob) {
   thumbUrls.push(url)
   const img = new Image()
   img.alt = tile.node.name
+  img.onerror = () => { if (tile.isConnected) placeholder(tile, mediaKind(tile.node.name) === 'video' ? '▶' : '⚠') }
   img.src = url
   tile.thumb.replaceChildren(img)
 }
@@ -200,20 +210,23 @@ function placeholder(tile, symbol) {
 
 async function loadTile(tile) {
   const node = tile.node
+  const fallback = mediaKind(node.name) === 'video' ? '▶' : '⚠'
   try {
     const e = epoch()
     const name = scores.item(node)?.thumb // the PC's preview spares downloading the video
-    const pc = name && await exportThumb(state.lib.dataDir, name, node).catch(() => null)
-    if (e !== epoch()) return
+    const dataDir = state.lib?.dataDir
+    const pc = name && dataDir && await exportThumb(dataDir, name, node).catch(() => null)
+    if (e !== epoch() || !tile.isConnected) return
     if (pc) { tile.pcThumb = true; return setThumb(tile, pc) }
-    const cached = await cachedThumb(node)
+    const cached = await cachedThumb(node).catch(() => null)
+    if (e !== epoch() || !tile.isConnected) return
     if (cached) return setThumb(tile, cached)
     if (!showsAsImage(node.name)) return placeholder(tile, '▶')
     const blob = await getFile(node)
-    if (e !== epoch()) return // logged out meanwhile: do not refill the caches
+    if (e !== epoch() || !tile.isConnected) return // logged out meanwhile: do not refill the caches
     setThumb(tile, await makeThumb(node, blob))
   } catch {
-    placeholder(tile, '⚠')
+    if (tile.isConnected) placeholder(tile, fallback)
   }
 }
 
