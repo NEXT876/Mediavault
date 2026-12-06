@@ -216,7 +216,17 @@ test('open-ended ranges coalesce contiguous cached blocks up to STREAM_SERVE_MAX
     const answer = range => new Promise(resolve => answerRange({ id: 'coal', range }, { postMessage: resolve }))
     const res = await answer('bytes=0-')
     assert.equal(res.bytes.byteLength, STREAM_SERVE_MAX)
+    assert.equal(res.fullEnd, size - 1)
     assert.ok(Buffer.from(res.bytes).equals(plainSlice(0, STREAM_SERVE_MAX - 1)))
+    // Pull the remaining bytes continuously up to fullEnd (as sw.js's ReadableStream does).
+    const chunks = [Buffer.from(res.bytes)]
+    let pos = res.end + 1
+    while (pos <= res.fullEnd) {
+      const next = await answer(`bytes=${pos}-${res.fullEnd}`)
+      chunks.push(Buffer.from(next.bytes))
+      pos = next.end + 1
+    }
+    assert.ok(Buffer.concat(chunks).equals(plainSlice(0, size - 1)))
   } finally {
     stopStream()
     delete globalThis.navigator.serviceWorker
