@@ -63,7 +63,7 @@ from mediavault.gui.sidebar import DOWNLOADS, WHEEL, Sidebar
 from mediavault.gui.stick_banner import StickBanner
 from mediavault.gui.stick_dialog import StickDialog
 from mediavault.gui.theme import ThemeManager
-from mediavault.gui.thumbnails import thumbnail_file
+from mediavault.gui.thumbnails import cache_path, thumbnail_file
 from mediavault.gui.widgets import button
 from mediavault.gui.worker import Worker, run_with_progress
 from mediavault.importer import find_duplicate, import_paths
@@ -604,6 +604,13 @@ class MainWindow(QMainWindow):
 
     def _sync_phone(self, location: LibraryRoot) -> None:
         """Import the phone's changes and refresh its export."""
+        if not self.db.read_only:
+            scope = self.config.volume_uuid
+            phone.export_thumbs(
+                self.db,
+                location,
+                lambda e: p if (p := cache_path(e, scope)) and os.path.isfile(p) else "",
+            )
         phone.sync(self.db, location, self.theme.name, load_wheel_configs())
 
     def _on_folder_synced(self, added: bool) -> None:

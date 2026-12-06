@@ -253,3 +253,18 @@ export const knownContent = nodes => new Set(nodes.flatMap(n => [
 // would keep showing old files and an old phone.json. After a longer break it starts over (unless busy).
 export const RELOAD_AFTER = 120e3
 export const reloadOnReturn = (hiddenMs, busy) => !busy && hiddenMs >= RELOAD_AFTER
+
+// True when an RGBA pixel buffer is effectively blank or all-black (e.g. an iOS video frame
+// drawn before decoding completed, or a pure black fade). Samples up to ~1024 pixels.
+export function isBlankFrame(rgba) {
+  const pixels = Math.floor((rgba?.length ?? 0) / 4)
+  if (!pixels) return true
+  const step = Math.max(1, Math.floor(pixels / 1024))
+  let sampled = 0, lit = 0
+  for (let i = 0; i < pixels; i += step) {
+    const o = i * 4
+    sampled++
+    if (rgba[o + 3] > 0 && (rgba[o] >= 20 || rgba[o + 1] >= 20 || rgba[o + 2] >= 20)) lit++
+  }
+  return lit / sampled < 0.02
+}

@@ -2,7 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import {
   mediaKind, showsAsImage, fingerprint, fingerprintTime, videoKey, contentKey, parseRange, knownContent, mimeType, collectMedia, listFolders, sortEntries, uniqueName, isNetworkError,
-  DATA_DIR, relPath, applyEvents, scoreTier, smartWeight, pickRandom, targetAngle, randomPool, parseEntries, contrastColor, labelFlipped, liveBatches, reloadOnReturn, RELOAD_AFTER,
+  DATA_DIR, relPath, applyEvents, scoreTier, smartWeight, pickRandom, targetAngle, randomPool, parseEntries, contrastColor, labelFlipped, liveBatches, reloadOnReturn, RELOAD_AFTER, isBlankFrame,
 } from './logic.js'
 
 test('mediaKind', () => {
@@ -230,4 +230,22 @@ test('reloadOnReturn starts over after a longer break unless busy', () => {
   assert.equal(reloadOnReturn(RELOAD_AFTER - 1, false), false) // a quick app switch keeps the page
   assert.equal(reloadOnReturn(RELOAD_AFTER, false), true)
   assert.equal(reloadOnReturn(10 * RELOAD_AFTER, true), false) // an upload or an open video is not cut off
+})
+
+test('isBlankFrame detects transparent, black, and near-black frames while keeping dark content', () => {
+  const frame = (n, fn) => {
+    const buf = new Uint8ClampedArray(n * 4)
+    for (let i = 0; i < n; i++) {
+      const [r, g, b, a] = fn(i)
+      buf[i * 4] = r; buf[i * 4 + 1] = g; buf[i * 4 + 2] = b; buf[i * 4 + 3] = a
+    }
+    return buf
+  }
+  assert.equal(isBlankFrame(new Uint8ClampedArray(0)), true)
+  assert.equal(isBlankFrame(frame(100, () => [255, 255, 255, 0])), true) // fully transparent
+  assert.equal(isBlankFrame(frame(100, () => [0, 0, 0, 255])), true) // pure black
+  assert.equal(isBlankFrame(frame(100, () => [16, 16, 16, 255])), true) // limited-range video black
+  assert.equal(isBlankFrame(frame(100, i => (i === 0 ? [255, 255, 255, 255] : [0, 0, 0, 255]))), true) // < 2% lit
+  assert.equal(isBlankFrame(frame(100, i => (i < 3 ? [40, 40, 40, 255] : [0, 0, 0, 255]))), false) // >= 2% lit
+  assert.equal(isBlankFrame(frame(100, () => [120, 80, 40, 255])), false) // normal frame
 })
