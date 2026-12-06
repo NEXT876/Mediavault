@@ -269,16 +269,17 @@ async function writeChunks(stream, file) {
 // Videos above this are streamed through sw.js instead of being downloaded whole and cached.
 export const STREAM_MIN = 10e6
 export const STREAM_BLOCK = 2 << 20
-export const STREAM_AHEAD = 8
-export const STREAM_MAX_BLOCKS = 16
-const STREAM_SUB_CHUNK = 512 << 10
+export const STREAM_SERVE_MAX = 8 << 20
+export const STREAM_AHEAD = 12
+export const STREAM_MAX_BLOCKS = 20
+const STREAM_SUB_CHUNK = 1 << 20
 const STREAM_CONNS = 4
-const PREFETCH_CONCURRENCY = 2
-const PREFETCH_BLOCK_CONNS = 3
+const PREFETCH_CONCURRENCY = 3
+const PREFETCH_BLOCK_CONNS = 2
 const PROBE_MAX = 16
 const MIN_EARLY_SLICE = 65536
 const streamed = new Map() // nodeId -> node the service worker may ask for
-let active = null // { node, url, resolvedUrl, key, resolvedKey, blocks, probes, prefetchRun, prefetchHead, prefetching, demand, waiters }
+let active = null // { node, url, resolvedUrl, key, resolvedKey, blocks, probes, prefetchRun, prefetchHead, prefetchWorkers, demand, waiters }
 
 export function stopStream() {
   if (!active) return
@@ -298,7 +299,7 @@ function getStream(node) {
   active = {
     node, url: null, resolvedUrl: null, key: null, resolvedKey: null,
     blocks: new Map(), probes: new Set(),
-    prefetchRun: 0, prefetchHead: 0, prefetching: false, demand: 0, waiters: [],
+    prefetchRun: 0, prefetchHead: 0, prefetchWorkers: 0, demand: 0, waiters: [],
   }
   return active
 }
@@ -516,33 +517,37 @@ function schedulePrefetch(s, fromBlock) {
   const endBlock = Math.min(totalBlocks - 1, fromBlock + STREAM_AHEAD - 1)
   cancelStalePrefetches(s, Math.max(0, fromBlock - 1), endBlock)
   s.prefetchHead = fromBlock
-  if (s.prefetching || fromBlock >= totalBlocks) return
-  s.prefetching = true
-  const run = ++s.prefetchRun
-  const worker = async () => {
-    while (active === s && s.prefetchRun === run) {
-      while (s.demand > 0 && active === s && s.prefetchRun === run) {
-        await new Promise(res => s.waiters.push(res))
-      }
-      if (active !== s || s.prefetchRun !== run) break
-      const head = s.prefetchHead
-      const limit = Math.min(totalBlocks, head + STREAM_AHEAD)
-      let idx = -1
-      for (let i = head; i < limit; i++) {
-        if (!s.blocks.has(i)) { idx = i; break }
-      }
-      if (idx < 0) break
-      const entry = loadBlock(s, idx, true)
+  if (fromBlock >= totalBlocks) return
+  const run = s.prefetchRun
+  const spawn = () => {
+    s.prefetchWorkers++
+    ;(async () => {
       try {
-        await entry.promise
-      } catch {
-        if (!entry.ctrl.signal.aborted && s.prefetchHead === head) break
+        while (active === s && s.prefetchRun === run) {
+          while (s.demand > 0 && active === s && s.prefetchRun === run) {
+            await new Promise(res => s.waiters.push(res))
+          }
+          if (active !== s || s.prefetchRun !== run) break
+          const head = s.prefetchHead
+          const limit = Math.min(totalBlocks, head + STREAM_AHEAD)
+          let idx = -1
+          for (let i = head; i < limit; i++) {
+            if (!s.blocks.has(i)) { idx = i; break }
+          }
+          if (idx < 0) break
+          const entry = loadBlock(s, idx, true)
+          try {
+            await entry.promise
+          } catch {
+            if (!entry.ctrl.signal.aborted && s.prefetchHead === head) break
+          }
+        }
+      } finally {
+        s.prefetchWorkers--
       }
-    }
+    })()
   }
-  Promise.all(Array.from({ length: PREFETCH_CONCURRENCY }, worker)).finally(() => {
-    if (s.prefetchRun === run) s.prefetching = false
-  })
+  for (let n = PREFETCH_CONCURRENCY - s.prefetchWorkers; n > 0; n--) spawn()
 }
 
 // URL the service worker answers for `node`, or null without one (first visit, private mode).
@@ -583,12 +588,25 @@ export async function answerRange(data, port) {
   let end = r.end
   const blockEnd = Math.min(node.size - 1, (firstBlock + 1) * STREAM_BLOCK - 1)
   const fullReq = parseRange(data.range, node.size, node.size)
-  if (
-    fullReq && fullReq.end > r.end && end > blockEnd &&
-    blockEnd - r.start + 1 >= MIN_EARLY_SLICE &&
-    s.blocks.get(firstBlock)?.bytes && !s.blocks.get(firstBlock + 1)?.bytes
-  ) {
-    end = blockEnd
+  if (fullReq && fullReq.end > r.end) {
+    if (
+      end > blockEnd &&
+      blockEnd - r.start + 1 >= MIN_EARLY_SLICE &&
+      s.blocks.get(firstBlock)?.bytes && !s.blocks.get(firstBlock + 1)?.bytes
+    ) {
+      end = blockEnd
+    } else if (s.blocks.get(firstBlock)?.bytes) {
+      // Serve up to STREAM_SERVE_MAX of contiguous already-cached blocks in one 206 response
+      // so AVFoundation buffers deeper and makes fewer Service Worker round-trips at 2x speed.
+      const maxEnd = Math.min(fullReq.end, r.start + STREAM_SERVE_MAX - 1)
+      let b = firstBlock
+      while (b + 1 < totalBlocks && s.blocks.get(b + 1)?.bytes) {
+        const nextEnd = Math.min(node.size - 1, (b + 2) * STREAM_BLOCK - 1)
+        end = Math.min(maxEnd, nextEnd)
+        b++
+        if (end >= maxEnd) break
+      }
+    }
   }
   const lastBlock = Math.floor(end / STREAM_BLOCK)
   // A .mov moov read at EOF must not abort the already-running prefetch at the start of the video.
