@@ -233,6 +233,8 @@ and from MediaVault at its next scan).
   then deletes. Ratings from phone and PC therefore never overwrite each other.
 - Only files MediaVault already knows show a score on the phone; a photo
   uploaded from the phone can be rated after the next MediaVault start.
+- Back in front after two minutes or more, the phone app starts over to pick up
+  new files and the latest `phone.json` (not while uploading or showing a video).
 - MediaVault also puts the previews of the library's videos into
   `_MediaVault/thumbs/`, so the phone shows them without downloading the
   videos. A video MediaVault does not know yet shows ▶ until it was opened

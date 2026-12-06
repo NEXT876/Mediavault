@@ -248,3 +248,8 @@ export function fingerprintTime(fp) {
 export const knownContent = nodes => new Set(nodes.flatMap(n => [
   contentKey(n.attributes?.c, n.size), videoKey(n.name, fingerprintTime(n.attributes?.c)),
 ]).filter(Boolean))
+
+// megajs stops following MEGA's changes for good once iOS cuts its connection in the background, so the app
+// would keep showing old files and an old phone.json. After a longer break it starts over (unless busy).
+export const RELOAD_AFTER = 120e3
+export const reloadOnReturn = (hiddenMs, busy) => !busy && hiddenMs >= RELOAD_AFTER
