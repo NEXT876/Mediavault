@@ -269,7 +269,7 @@ async function writeChunks(stream, file) {
 // Videos above this are streamed through sw.js instead of being downloaded whole and cached.
 export const STREAM_MIN = 10e6
 export const STREAM_BLOCK = 2 << 20
-export const STREAM_SERVE_MAX = 8 << 20
+export const STREAM_SERVE_MAX = 4 << 20
 export const STREAM_AHEAD = 12
 export const STREAM_MAX_BLOCKS = 20
 const STREAM_SUB_CHUNK = 1 << 20
@@ -640,7 +640,7 @@ export async function answerRange(data, port) {
       }
     }
     if (active === s && !isTailRead) schedulePrefetch(s, lastBlock + 1)
-    port.postMessage({ start: r.start, end, size: node.size, type: mimeType(node.name), bytes }, [bytes.buffer])
+    port.postMessage({ start: r.start, end, fullEnd: fullReq?.end ?? end, size: node.size, type: mimeType(node.name), bytes }, [bytes.buffer])
   } catch (e) {
     port.postMessage({ error: String(e?.message || e) })
   } finally {
