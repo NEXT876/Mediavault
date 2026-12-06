@@ -267,12 +267,14 @@ async function writeChunks(stream, file) {
   return new Promise(() => {}) // the upload finishes with `done`
 }
 // Videos above this are streamed through sw.js instead of being downloaded whole and cached.
-export const STREAM_MIN = 40e6
+export const STREAM_MIN = 10e6
 export const STREAM_BLOCK = 2 << 20
-export const STREAM_AHEAD = 6
-export const STREAM_MAX_BLOCKS = 12
+export const STREAM_AHEAD = 8
+export const STREAM_MAX_BLOCKS = 16
 const STREAM_SUB_CHUNK = 512 << 10
 const STREAM_CONNS = 4
+const PREFETCH_CONCURRENCY = 2
+const PREFETCH_BLOCK_CONNS = 3
 const PROBE_MAX = 16
 const MIN_EARLY_SLICE = 65536
 const streamed = new Map() // nodeId -> node the service worker may ask for
@@ -422,7 +424,7 @@ function downloadRangeLegacy(node, start, end, signal) {
   })
 }
 
-async function fetchRange(s, start, end, signal) {
+async function fetchRange(s, start, end, signal, conns = STREAM_CONNS) {
   if (signal?.aborted) throw abortError(signal)
   if (!(s.node.key instanceof Uint8Array && s.node.key.length === 32 && globalThis.crypto?.subtle)) {
     return downloadRangeLegacy(s.node, start, end, signal)
@@ -446,7 +448,7 @@ async function fetchRange(s, start, end, signal) {
       out.set(plain.subarray(trim), (a + trim) - start)
     }
   }
-  await Promise.all(Array.from({ length: Math.min(STREAM_CONNS, parts.length) }, worker))
+  await Promise.all(Array.from({ length: Math.min(conns, parts.length) }, worker))
   return out
 }
 
@@ -474,14 +476,14 @@ function evict(s, keepFrom, keepTo) {
 
 function cancelStalePrefetches(s, fromBlock, toBlock) {
   for (const [idx, entry] of s.blocks) {
-    if (!entry.demand && entry.bytes === null && (idx < fromBlock || idx > toBlock)) {
+    if (!entry.demand && !entry.tail && entry.bytes === null && (idx < fromBlock || idx > toBlock)) {
       entry.ctrl.abort()
       s.blocks.delete(idx)
     }
   }
 }
 
-function loadBlock(s, idx, isPrefetch) {
+function loadBlock(s, idx, isPrefetch, tail = false) {
   const existing = touch(s, idx)
   if (existing) {
     if (!isPrefetch) existing.demand = true
@@ -489,8 +491,9 @@ function loadBlock(s, idx, isPrefetch) {
   }
   const start = idx * STREAM_BLOCK
   const end = Math.min(s.node.size - 1, start + STREAM_BLOCK - 1)
-  const entry = { bytes: null, promise: null, ctrl: new AbortController(), demand: !isPrefetch }
-  entry.promise = fetchRange(s, start, end, entry.ctrl.signal).then(bytes => {
+  const entry = { bytes: null, promise: null, ctrl: new AbortController(), demand: !isPrefetch, tail }
+  const conns = isPrefetch ? PREFETCH_BLOCK_CONNS : STREAM_CONNS
+  entry.promise = fetchRange(s, start, end, entry.ctrl.signal, conns).then(bytes => {
     entry.bytes = bytes
     return bytes
   }, err => {
@@ -516,37 +519,41 @@ function schedulePrefetch(s, fromBlock) {
   if (s.prefetching || fromBlock >= totalBlocks) return
   s.prefetching = true
   const run = ++s.prefetchRun
-  ;(async () => {
-    try {
-      while (active === s && s.prefetchRun === run) {
-        while (s.demand > 0 && active === s && s.prefetchRun === run) {
-          await new Promise(res => s.waiters.push(res))
-        }
-        if (active !== s || s.prefetchRun !== run) break
-        const head = s.prefetchHead
-        const limit = Math.min(totalBlocks, head + STREAM_AHEAD)
-        let idx = -1
-        for (let i = head; i < limit; i++) {
-          if (!s.blocks.has(i)) { idx = i; break }
-        }
-        if (idx < 0) break
-        const entry = loadBlock(s, idx, true)
-        try {
-          await entry.promise
-        } catch {
-          if (!entry.ctrl.signal.aborted && s.prefetchHead === head) break
-        }
+  const worker = async () => {
+    while (active === s && s.prefetchRun === run) {
+      while (s.demand > 0 && active === s && s.prefetchRun === run) {
+        await new Promise(res => s.waiters.push(res))
       }
-    } finally {
-      if (s.prefetchRun === run) s.prefetching = false
+      if (active !== s || s.prefetchRun !== run) break
+      const head = s.prefetchHead
+      const limit = Math.min(totalBlocks, head + STREAM_AHEAD)
+      let idx = -1
+      for (let i = head; i < limit; i++) {
+        if (!s.blocks.has(i)) { idx = i; break }
+      }
+      if (idx < 0) break
+      const entry = loadBlock(s, idx, true)
+      try {
+        await entry.promise
+      } catch {
+        if (!entry.ctrl.signal.aborted && s.prefetchHead === head) break
+      }
     }
-  })()
+  }
+  Promise.all(Array.from({ length: PREFETCH_CONCURRENCY }, worker)).finally(() => {
+    if (s.prefetchRun === run) s.prefetching = false
+  })
 }
 
 // URL the service worker answers for `node`, or null without one (first visit, private mode).
 export function streamUrl(node) {
   if (!navigator.serviceWorker?.controller) return null
   streamed.set(node.nodeId, node)
+  const s = getStream(node)
+  const totalBlocks = Math.ceil(node.size / STREAM_BLOCK)
+  // Warm up the tail block first: iPhone .mov files store their moov index at the end of the file.
+  if (totalBlocks > 1) loadBlock(s, totalBlocks - 1, true, true)
+  schedulePrefetch(s, 0)
   return `./stream/${encodeURIComponent(node.nodeId)}/${encodeURIComponent(node.name)}`
 }
 
@@ -557,6 +564,7 @@ export async function answerRange(data, port) {
   const r = parseRange(data.range, node.size, STREAM_BLOCK)
   if (!r) return port.postMessage({ invalid: true, size: node.size })
   const s = getStream(node)
+  const totalBlocks = Math.ceil(node.size / STREAM_BLOCK)
   const firstBlock = Math.floor(r.start / STREAM_BLOCK)
   const len = r.end - r.start + 1
   if (len <= PROBE_MAX && !s.blocks.get(firstBlock)?.bytes) {
@@ -583,7 +591,9 @@ export async function answerRange(data, port) {
     end = blockEnd
   }
   const lastBlock = Math.floor(end / STREAM_BLOCK)
-  cancelStalePrefetches(s, firstBlock, lastBlock + STREAM_AHEAD)
+  // A .mov moov read at EOF must not abort the already-running prefetch at the start of the video.
+  const isTailRead = totalBlocks > STREAM_AHEAD && firstBlock >= totalBlocks - 2 && lastBlock === totalBlocks - 1
+  if (!isTailRead) cancelStalePrefetches(s, firstBlock, lastBlock + STREAM_AHEAD)
   const entries = []
   let needNetwork = false
   for (let idx = firstBlock; idx <= lastBlock; idx++) {
@@ -611,7 +621,7 @@ export async function answerRange(data, port) {
         pos += sliceTo - sliceFrom
       }
     }
-    if (active === s) schedulePrefetch(s, lastBlock + 1)
+    if (active === s && !isTailRead) schedulePrefetch(s, lastBlock + 1)
     port.postMessage({ start: r.start, end, size: node.size, type: mimeType(node.name), bytes }, [bytes.buffer])
   } catch (e) {
     port.postMessage({ error: String(e?.message || e) })
