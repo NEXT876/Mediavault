@@ -213,3 +213,48 @@ def test_entry_files_lists_own_file_and_a_preview_inside_the_library(tmp_path):
     assert library.entry_files(video, location) == [clip, preview]
     assert library.entry_files(shared, location) == [clip]
     assert library.entry_files(gone, location) == []
+
+
+def test_scan_keeps_the_rating_of_a_renamed_or_moved_file(tmp_path):
+    lib = tmp_path / "lib"
+    old = _touch(lib / "a.png", b"picture a")
+    _touch(lib / "b.png", b"picture b")
+    db = MediaDatabase(str(tmp_path / "db.json"))
+    library.scan(db, MODE_NORMAL, LibraryRoot(folder=str(lib)))
+    rated = next(e for e in db.entries if e.title == "a")
+    rated.score = 97
+    new = _touch(lib / "Urlaub" / "renamed.png", b"picture a")
+    os.remove(old)
+
+    result = library.scan(db, MODE_NORMAL, LibraryRoot(folder=str(lib)))
+
+    assert (result.added, result.removed) == (0, 0)
+    assert len(db.entries) == 2
+    assert rated.image_path == new and rated.score == 97
+
+
+def test_scan_keeps_a_copy_of_a_file_outside_the_library(tmp_path):
+    outside = _touch(tmp_path / "Downloads" / "a.png", b"same picture")
+    copy = _touch(tmp_path / "lib" / "a.png", b"same picture")
+    db = MediaDatabase(str(tmp_path / "db.json"))
+    db.entries.append(MediaItem("a", image_path=outside))
+
+    result = library.scan(db, MODE_NORMAL, LibraryRoot(folder=str(tmp_path / "lib")))
+
+    assert result.cleaned == 0
+    assert os.path.exists(copy)
+
+
+def test_scan_does_not_import_a_video_preview_as_a_picture(tmp_path):
+    lib = tmp_path / "lib"
+    clip = _touch(lib / "clip.mp4", b"video")
+    preview = _touch(lib / "clip.jpg", b"preview")
+    db = MediaDatabase(str(tmp_path / "db.json"))
+    db.entries.append(
+        MediaItem("c", entry_type=MediaType.VIDEO, video_link=clip, image_path=preview)
+    )
+
+    result = library.scan(db, MODE_NORMAL, LibraryRoot(folder=str(lib)))
+
+    assert result.added == 0
+    assert len(db.entries) == 1

@@ -113,6 +113,14 @@ def test_create_config_makes_unique_paths(tmp_path):
     assert first.mode == MODE_AI
 
 
+def test_create_config_never_reuses_a_deleted_configs_database(tmp_path):
+    (tmp_path / "urlaub.json").write_text("[]", encoding="utf-8")
+
+    config = create_config("Urlaub", MODE_NORMAL, base_dir=str(tmp_path))
+
+    assert config.db_path == str(tmp_path / "urlaub-2.json")
+
+
 def test_find_new_media_recurses_and_skips_known(tmp_path):
     known = tmp_path / "a.png"
     new_nested = tmp_path / "sub" / "b.JPG"
