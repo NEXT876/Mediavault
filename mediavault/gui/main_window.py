@@ -40,7 +40,7 @@ from PyQt6.QtWidgets import (
     QWidget,
 )
 
-from mediavault import library, phone, volumes
+from mediavault import library, phone, video_convert, volumes
 from mediavault.ai_meta import extract_ai_metadata
 from mediavault.config import load_configs, locate, save_configs
 from mediavault.database import MediaDatabase
@@ -282,6 +282,10 @@ class MainWindow(QMainWindow):
         self.lbl_hint.setSizePolicy(
             QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred
         )
+        self.btn_convert_mov = button(
+            "In MP4 umwandeln", "secondary", self._batch_convert_mov
+        )
+        self.btn_convert_mov.hide()
         self._batch_buttons = (
             button("Score setzen", "secondary", self._batch_score),
             button("Gruppe setzen", "secondary", self._batch_group),
@@ -296,6 +300,7 @@ class MainWindow(QMainWindow):
         ):
             layout.addWidget(widget)
         layout.addStretch()
+        layout.addWidget(self.btn_convert_mov)
         for widget in self._batch_buttons:
             layout.addWidget(widget)
         return bar
@@ -384,6 +389,9 @@ class MainWindow(QMainWindow):
             btn.setEnabled(count > 0)
         self.btn_sel_all.setEnabled(bool(self.grid.cards))
         self.lbl_hint.setVisible(count == 0)
+        has_mov = any(video_convert.is_mov_entry(e) for e in self.grid.selected)
+        self.btn_convert_mov.setVisible(has_mov)
+        self.btn_convert_mov.setEnabled(has_mov)
 
     # --- Configs and volumes ---
     def _load_config(self, db_path: str) -> None:
@@ -975,6 +983,88 @@ class MainWindow(QMainWindow):
                 entry.group = group.strip()
             self.db.save()
             self._finish_batch()
+
+    def _batch_convert_mov(self) -> None:
+        """Convert selected .mov videos to fast-start .mp4, keeping all metadata."""
+        if not self._library_ready():
+            return
+        ffmpeg = video_convert.find_ffmpeg()
+        if not ffmpeg:
+            QMessageBox.information(
+                self,
+                "In MP4 umwandeln",
+                "ffmpeg wurde nicht gefunden.\n\n"
+                "Installiere ffmpeg (Windows: „winget install Gyan.FFmpeg“, "
+                "Linux: „sudo apt install ffmpeg“) und starte MediaVault neu.",
+            )
+            return
+        movs = [e for e in self.grid.selected if video_convert.is_mov_entry(e)]
+        if not movs:
+            return
+        box = QMessageBox(self)
+        box.setWindowTitle("In MP4 umwandeln")
+        box.setText(f"{len(movs)} .mov-Video(s) in MP4 umwandeln?")
+        box.setInformativeText(
+            "Scores, Gruppen und Ansichten bleiben erhalten. Die alten .mov-Dateien "
+            "wandern in den Papierkorb.\n\n"
+            "• Schnell (verlustfrei): ~1 s pro Video, volle Qualität, faststart-MP4.\n"
+            "• Komprimiert (H.264): kleiner und flüssiger bei 2× auf dem Handy."
+        )
+        btn_fast = box.addButton(
+            "Schnell (verlustfrei)", QMessageBox.ButtonRole.AcceptRole
+        )
+        btn_reencode = box.addButton(
+            "Komprimiert (H.264)", QMessageBox.ButtonRole.ActionRole
+        )
+        box.addButton("Abbrechen", QMessageBox.ButtonRole.RejectRole)
+        box.exec()
+        clicked = box.clickedButton()
+        if clicked not in (btn_fast, btn_reencode):
+            return
+        reencode = clicked is btn_reencode
+        db, location, scope = self.db, self._locate(), self.config.volume_uuid
+
+        def work() -> video_convert.ConvertResult:
+            res = video_convert.convert_entries(
+                db, movs, location, reencode=reencode, ffmpeg=ffmpeg
+            )
+            if res.converted:
+                phone.export_thumbs(
+                    db, location, lambda e: thumbnail_file(e, location.volume, scope)
+                )
+            return res
+
+        run_with_progress(
+            self,
+            f"Wandle {len(movs)} Video(s) in MP4 um …",
+            work,
+            lambda worker: self._on_mov_converted(worker, db, location),
+        )
+
+    def _on_mov_converted(
+        self, worker: Worker, db: MediaDatabase, location: LibraryRoot
+    ) -> None:
+        """Move replaced .mov files to trash, sync phone export and refresh grid."""
+        if worker.error is not None:
+            QMessageBox.warning(
+                self, "In MP4 umwandeln", f"Umwandeln fehlgeschlagen: {worker.error}"
+            )
+            return
+        result: video_convert.ConvertResult = worker.result
+        kept = 0
+        for path in result.old_files:
+            if not QFile.moveToTrash(path)[0]:
+                logger.warning("Could not move converted .mov to trash: %s", path)
+                kept += 1
+        if db is self.db:
+            self._sync_phone(location)
+            self._finish_batch()
+        parts = [f"{result.converted} umgewandelt"]
+        if result.failed:
+            parts.append(f"{result.failed} fehlgeschlagen")
+        if kept:
+            parts.append(f"{kept} alte .mov nicht in den Papierkorb verschoben")
+        QMessageBox.information(self, "In MP4 umwandeln", ", ".join(parts) + ".")
 
     def _finish_batch(self) -> None:
         """Clear the selection and refresh the grid after a batch action."""
