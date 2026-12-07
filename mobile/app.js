@@ -356,15 +356,18 @@ const inFront = () => new Promise(resolve => {
 })
 
 async function runQueue() {
+  const gen = epoch()
   uploads.running = true
   keepAwake()
-  // the whole library, not only the open folder: the same picture elsewhere counts too
-  const known = knownContent(collectMedia(state.lib?.root ?? state.folder))
   const msg = $('up-msg'), prog = $('uprog')
   msg.classList.remove('err')
   msg.hidden = prog.hidden = false
   try {
+    // the whole library, not only the open folder: the same picture elsewhere counts too
+    const root = state.lib?.root ?? state.folder
+    const known = root ? knownContent(collectMedia(root)) : new Set()
     while (uploads.items.length) {
+      if (gen !== epoch() || !state.folder) break
       const item = uploads.items.shift()
       const { file: f, folder } = item
       // counted anew on every update, files picked meanwhile raise the total
@@ -380,10 +383,13 @@ async function runQueue() {
       }
       try {
         if (!await upload(folder, f, progress, known)) uploads.doubles.push(f.name)
+        if (gen !== epoch() || !state.folder) break
       } catch (e) {
+        if (gen !== epoch() || !state.folder) break
         console.error(f.name, e)
         if ((item.tries = (item.tries ?? 0) + 1) < 3) { // most likely cut off in the background
           await inFront()
+          if (gen !== epoch() || !state.folder) break
           uploads.items.unshift(item)
           continue
         }
@@ -396,6 +402,12 @@ async function runQueue() {
     uploads.running = false
     wake?.release().catch(() => {})
     wake = null
+  }
+  if (gen !== epoch() || !state.folder) {
+    uploads.items.length = 0
+    Object.assign(uploads, { done: 0, skipped: [], failed: [], doubles: [] })
+    msg.hidden = true
+    return
   }
   const { skipped, doubles, failed } = uploads
   const parts = []
@@ -648,8 +660,9 @@ async function doLogout() {
   await Promise.race([scores.flush().catch(() => {}), new Promise(r => setTimeout(r, 5000))])
   scores.activate(null)
   queue.length = 0
+  uploads.items.length = 0
   observer.disconnect()
-  ctrl?.abort()
+  closeViewer()
   try { await state.storage?.close?.() } catch {}
   try { await logout() } catch (e) { console.warn('logout failed', e) }
   clearLibRetry()

@@ -123,3 +123,45 @@ def test_numbers_stored_as_text_are_converted(tmp_path):
 
     assert (db.entries[0].score, db.entries[0].last_watched) == (80, 1.5)
     assert db.get_random(db.entries, smart=True) is db.entries[0]
+
+
+def test_read_only_refuses_in_memory_mutations(tmp_path):
+    db = MediaDatabase(str(tmp_path / "m.json"))
+    item = MediaItem("Keep", image_path=str(tmp_path / "a.png"))
+    db.entries = [item]
+    db.read_only = True
+
+    db.add(MediaItem("New"))
+    db.add_many([MediaItem("New2")])
+    db.delete_multiple([item])
+    assert db.relativize(str(tmp_path)) == 0
+
+    assert db.entries == [item]
+    assert item.image_path == str(tmp_path / "a.png")
+
+
+def test_mutation_methods_roll_back_on_save_error(tmp_path, monkeypatch):
+    item = MediaItem("Keep", image_path=str(tmp_path / "a.png"))
+    db = MediaDatabase(str(tmp_path / "m.json"))
+    db.entries = [item]
+
+    def fail_save():
+        raise OSError("disk full")
+
+    monkeypatch.setattr(db, "save", fail_save)
+
+    with pytest.raises(OSError):
+        db.add(MediaItem("B"))
+    assert db.entries == [item]
+
+    with pytest.raises(OSError):
+        db.add_many([MediaItem("B"), MediaItem("C")])
+    assert db.entries == [item]
+
+    with pytest.raises(OSError):
+        db.delete_multiple([item])
+    assert db.entries == [item]
+
+    with pytest.raises(OSError):
+        db.relativize(str(tmp_path))
+    assert item.image_path == str(tmp_path / "a.png")

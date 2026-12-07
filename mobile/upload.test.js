@@ -533,3 +533,64 @@ test('loadExport parses valid phone.json and returns null on invalid JSON or dow
   assert.equal(await loadExport(badJson), null)
   assert.equal(await loadExport(fail), null)
 })
+
+test('stopStream rejects late range requests and prevents old video from hijacking active stream', async () => {
+  const { answerRange, streamUrl, stopStream, STREAM_BLOCK } = await import('./mega.js')
+  const { nodeKey, cipherSlice } = makeEncryptedHelper(31)
+  const size = 2 * STREAM_BLOCK
+  let fetchedB = 0
+  const makeNode = (id, onFetch) => Object.assign(Object.create(MegaFile.prototype), {
+    key: nodeKey, nodeId: id, name: `${id}.mp4`, size,
+    api: {
+      request(_req, cb) { cb(null, { g: `https://dl/${id}`, s: size }) },
+      async fetch(url) {
+        onFetch?.()
+        const [a, b] = url.split('/').pop().split('-').map(Number)
+        return new Response(cipherSlice(a, b))
+      },
+    },
+  })
+  const nodeA = makeNode('vidA')
+  const nodeB = makeNode('vidB', () => { fetchedB++ })
+  const answer = (id, range) => new Promise(resolve => answerRange({ id, range }, { postMessage: resolve }))
+
+  Object.defineProperty(globalThis.navigator, 'serviceWorker', { value: { controller: {} }, configurable: true })
+  try {
+    assert.ok(streamUrl(nodeA))
+    stopStream()
+    assert.deepEqual(await answer('vidA', 'bytes=0-63'), { error: 'unknown' })
+
+    assert.ok(streamUrl(nodeA))
+    assert.ok(streamUrl(nodeB))
+    assert.deepEqual(await answer('vidA', 'bytes=0-63'), { error: 'unknown' })
+    const resB = await answer('vidB', 'bytes=0-63')
+    assert.equal(resB.bytes.byteLength, 64)
+    assert.ok(fetchedB > 0)
+  } finally {
+    stopStream()
+    delete globalThis.navigator.serviceWorker
+  }
+})
+
+test('failed upload stops writeChunks cleanly without leaving dangling rejections', async () => {
+  const bytes = new Uint8Array(2 * (1 << 20))
+  const file = new File([bytes], 'v.mp4', { lastModified: 1e12 })
+  const listeners = new Map()
+  let ended = false
+  const stream = {
+    write() { return false }, // force backpressure drain wait
+    once(ev, fn) { listeners.set(ev, fn) },
+    off(ev, fn) { if (listeners.get(ev) === fn) listeners.delete(ev) },
+    removeListener(ev, fn) { this.off(ev, fn) },
+    end() { ended = true },
+    on(ev, fn) { listeners.set(ev, fn) },
+    complete: Promise.reject(new Error('network down')),
+  }
+  const folder = {
+    children: [],
+    upload() { return stream },
+  }
+  await assert.rejects(() => upload(folder, file), /network down/)
+  assert.equal(ended, false)
+  assert.equal(listeners.has('drain'), false)
+})

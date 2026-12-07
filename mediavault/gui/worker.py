@@ -8,8 +8,10 @@ thread, so the window stays responsive and cannot be edited meanwhile.
 
 from collections.abc import Callable
 from typing import Any
+from weakref import WeakKeyDictionary
 
 from PyQt6.QtCore import Qt, QThread
+from PyQt6.QtGui import QCloseEvent
 from PyQt6.QtWidgets import QProgressDialog, QWidget
 
 
@@ -46,6 +48,32 @@ class Worker(QThread):
             self.error = exc
 
 
+_ACTIVE_WORKERS: WeakKeyDictionary[QWidget, set[Worker]] = WeakKeyDictionary()
+
+
+def has_active_workers(parent: QWidget) -> bool:
+    """Return True while any :func:`run_with_progress` worker for ``parent`` runs."""
+    return bool(_ACTIVE_WORKERS.get(parent))
+
+
+class _BusyDialog(QProgressDialog):
+    """Modal progress dialog that cannot be dismissed until the worker finishes."""
+
+    def __init__(self, *args: Any, **kwargs: Any) -> None:
+        super().__init__(*args, **kwargs)
+        self._closable = False
+
+    def allow_close(self) -> None:
+        """Permit closing once the background worker has finished."""
+        self._closable = True
+
+    def closeEvent(self, event: QCloseEvent) -> None:
+        if not self._closable:
+            event.ignore()
+            return
+        super().closeEvent(event)
+
+
 def run_with_progress(
     parent: QWidget,
     text: str,
@@ -67,14 +95,20 @@ def run_with_progress(
         on_done: Callback on the GUI thread.
         **kwargs: Keyword arguments passed to ``fn``.
     """
-    progress = QProgressDialog(text, "", 0, 0, parent)
+    progress = _BusyDialog(text, "", 0, 0, parent)
     progress.setCancelButton(None)
+    progress.setWindowFlag(Qt.WindowType.WindowCloseButtonHint, False)
     progress.setWindowModality(Qt.WindowModality.WindowModal)
     progress.setMinimumDuration(0)
     worker = Worker(parent, fn, **kwargs)
+    _ACTIVE_WORKERS.setdefault(parent, set()).add(worker)
 
     def finish() -> None:
         """Close the dialog, schedule cleanup and report back."""
+        active = _ACTIVE_WORKERS.get(parent)
+        if active is not None:
+            active.discard(worker)
+        progress.allow_close()
         progress.close()
         progress.deleteLater()
         worker.deleteLater()

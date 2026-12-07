@@ -238,10 +238,15 @@ export function videoKey(name, mtime) {
 // The modification time stored in a MEGA fingerprint (after the 16 checksum bytes: count, then little-endian bytes).
 export function fingerprintTime(fp) {
   if (typeof fp !== 'string' || fp.length < 23) return 0
-  const bytes = Uint8Array.from(atob(fp.replace(/-/g, '+').replace(/_/g, '/')), c => c.charCodeAt(0))
-  let t = 0
-  for (let i = bytes[16]; i > 0; i--) t = t * 256 + (bytes[16 + i] ?? 0)
-  return t
+  try {
+    const bytes = Uint8Array.from(atob(fp.replace(/-/g, '+').replace(/_/g, '/')), c => c.charCodeAt(0))
+    if (bytes.length < 17) return 0
+    let t = 0
+    for (let i = bytes[16]; i > 0; i--) t = t * 256 + (bytes[16 + i] ?? 0)
+    return t
+  } catch {
+    return 0
+  }
 }
 
 // contentKey and videoKey of every file in `nodes` that carries a fingerprint (PC uploads and phone uploads since the fix)

@@ -88,3 +88,54 @@ def test_sync_button_reports_the_result(monkeypatch):
 
     assert window.calls == ["phone", "refresh", "synced"]
     assert shown == ["2 neu, 3 entfernt (Datei gelöscht), 4 doppelte Dateien gelöscht"]
+
+
+def test_duplicate_auto_scan_for_same_db_is_skipped(monkeypatch):
+    pending = _capture_worker(monkeypatch)
+    window = _Window()
+
+    window.auto_scan_folder()
+    window.auto_scan_folder()
+    assert len(pending) == 1
+
+    pending[0](SimpleNamespace(error=None, result=SimpleNamespace(added=0)))
+    window.auto_scan_folder()
+    assert len(pending) == 2
+
+
+def test_activate_config_syncs_previous_library_before_switching():
+    calls = []
+
+    class _Dummy:
+        _activate_config = MainWindow._activate_config
+
+        def __init__(self):
+            self.config = SimpleNamespace(db_path="a.json")
+            self.db = object()
+            self.plugin_import = SimpleNamespace(abandon=lambda: calls.append("abandon"))
+            self.grid = SimpleNamespace(forget_all=lambda: calls.append("forget"))
+            self.folder_sync = SimpleNamespace(reset=lambda: calls.append("reset"))
+            self.inp_search = SimpleNamespace(
+                blockSignals=lambda _b: None, clear=lambda: None
+            )
+
+        def _locate(self):
+            return f"loc:{self.config.db_path}"
+
+        def _sync_phone(self, location):
+            calls.append(("sync", location))
+
+        def _load_config(self, db_path):
+            self.config = SimpleNamespace(db_path=db_path)
+            self.db = object()
+
+        def _apply_config_ui(self):
+            calls.append("ui")
+
+        def auto_scan_folder(self):
+            calls.append("scan")
+
+    dummy = _Dummy()
+    dummy._activate_config("b.json")
+    assert calls[0] == ("sync", "loc:a.json")
+    assert "abandon" in calls and "scan" in calls

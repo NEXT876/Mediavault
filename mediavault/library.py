@@ -262,11 +262,10 @@ def entry_files(entry: MediaItem, location: LibraryRoot) -> list[str]:
         files.append(own)
     if entry.entry_type == MediaType.VIDEO and entry.image_path and location.folder:
         preview = absolute_path(entry.image_path, location.volume)
-        folder = os.path.normcase(os.path.abspath(location.folder))
         if (
             preview
             and os.path.isfile(preview)
-            and os.path.normcase(os.path.abspath(preview)).startswith(folder + os.sep)
+            and is_inside(preview, location.folder)
         ):
             files.append(preview)
     return files
@@ -292,8 +291,10 @@ def drop_vanished(db: MediaDatabase, location: LibraryRoot) -> int:
     present, skipped, missing = 0, [], []
     for entry in db.snapshot():
         path = absolute_path(entry.file_path, location.volume)
-        norm = os.path.normcase(os.path.abspath(path)) if path else ""
-        if not norm.startswith(folder + os.sep):
+        if not path or not is_inside(path, location.folder):
+            continue
+        norm = os.path.normcase(os.path.abspath(path))
+        if norm == folder:
             continue
         if skip.intersection(os.path.relpath(norm, folder).split(os.sep)[:-1]):
             skipped.append(entry)

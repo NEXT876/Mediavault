@@ -91,7 +91,15 @@ class PluginImport(QObject):
             QMessageBox.warning(self._parent, plugin.name, str(exc))
             return
         config.plugins[key] = settings
-        save_configs(configs, config.db_path)
+        try:
+            save_configs(configs, config.db_path)
+        except OSError as exc:
+            logger.warning("Could not save plugin settings", exc_info=True)
+            QMessageBox.warning(
+                self._parent,
+                plugin.name,
+                f"Die Plugin-Einstellungen konnten nicht gespeichert werden:\n{exc}",
+            )
         if not proceed:
             return
         self._abandoned = False
@@ -210,4 +218,7 @@ def apply_imported(
         logger.error("on_imported of %s returned invalid data", job.key)
         return
     config.plugins[job.key] = settings
-    save_configs(configs, active_db_path)
+    try:
+        save_configs(configs, active_db_path)
+    except OSError:
+        logger.warning("Could not save updated plugin settings", exc_info=True)

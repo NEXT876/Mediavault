@@ -14,6 +14,8 @@ the caller converts it to a ``QPixmap`` on the GUI thread.
 import hashlib
 import logging
 import os
+import threading
+from contextlib import suppress
 
 from PyQt6.QtCore import Qt
 from PyQt6.QtGui import QImage
@@ -32,8 +34,10 @@ def cache_key(entry: MediaItem, scope: str = "") -> str:
     """Return the identity an entry preview is cached under.
 
     The content hash when known, so moved or renamed files keep their preview.
-    Without a content hash the stored path is only unique inside one volume, so
-    the volume scope is part of the key.
+    For videos with a custom preview image, that image path is included so
+    setting or changing a cover invalidates the cached frame. Without a content
+    hash the stored path is only unique inside one volume, so the volume scope
+    is part of the key.
 
     Args:
         entry: The entry.
@@ -43,6 +47,8 @@ def cache_key(entry: MediaItem, scope: str = "") -> str:
         The key, or an empty string for entries without any path.
     """
     if entry.content_hash:
+        if entry.entry_type == MediaType.VIDEO and entry.image_path:
+            return f"{entry.content_hash}|img:{scope}|{entry.image_path}"
         return entry.content_hash
     return f"{scope}|{entry.media_path}" if entry.media_path else ""
 
@@ -82,7 +88,7 @@ def _write_cache(entry: MediaItem, image: QImage, scope: str = "") -> None:
     path = cache_path(entry, scope)
     if not path:
         return
-    tmp = f"{path}.{os.getpid()}.tmp"
+    tmp = f"{path}.{os.getpid()}.{threading.get_ident()}.tmp"
     try:
         os.makedirs(CACHE_DIR, exist_ok=True)
         if image.save(tmp, "WEBP"):
@@ -90,6 +96,8 @@ def _write_cache(entry: MediaItem, image: QImage, scope: str = "") -> None:
         elif os.path.exists(tmp):
             os.remove(tmp)
     except OSError:
+        with suppress(OSError):
+            os.remove(tmp)
         logger.debug("Preview not cacheable: %s", path, exc_info=True)
 
 

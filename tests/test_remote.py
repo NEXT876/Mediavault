@@ -269,3 +269,19 @@ def test_non_string_id_only_fails_that_post(tmp_path):
     )
     assert result.imported == 1
     assert len(result.failed) == 1
+
+
+def test_fetch_preview_rejects_oversized_response(monkeypatch):
+    monkeypatch.setattr(remote, "_MAX_PREVIEW_BYTES", 8)
+    assert (
+        fetch_preview(
+            "https://h/big.jpg", opener=_opener({"https://h/big.jpg": b"123456789"})
+        )
+        is None
+    )
+    assert (
+        fetch_preview(
+            "https://h/ok.jpg", opener=_opener({"https://h/ok.jpg": b"12345678"})
+        )
+        == b"12345678"
+    )

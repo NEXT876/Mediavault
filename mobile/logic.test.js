@@ -249,3 +249,14 @@ test('isBlankFrame detects transparent, black, and near-black frames while keepi
   assert.equal(isBlankFrame(frame(100, i => (i < 3 ? [40, 40, 40, 255] : [0, 0, 0, 255]))), false) // >= 2% lit
   assert.equal(isBlankFrame(frame(100, () => [120, 80, 40, 255])), false) // normal frame
 })
+
+test('fingerprintTime returns 0 for malformed or truncated strings and knownContent survives them', () => {
+  assert.equal(fingerprintTime('!!!not-base64-at-all!!!'), 0)
+  assert.equal(fingerprintTime('short'), 0)
+  const nodes = [
+    { name: 'clip.mp4', size: 100, attributes: { c: '!!!not-base64-at-all!!!' } },
+    { name: 'ok.jpg', size: 3, attributes: { c: fingerprint(new Uint8Array([1, 2, 3]), 10) } },
+  ]
+  const known = knownContent(nodes)
+  assert.equal(known.has(contentKey(nodes[1].attributes.c, 3)), true)
+})
