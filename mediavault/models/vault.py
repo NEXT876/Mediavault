@@ -18,6 +18,8 @@ class VaultConfig:
         db_path: Path of the JSON database (:class:`MediaDatabase`).
         folder: Absolute media folder for local configs; empty otherwise.
         folder_last_sync: Human-readable time of the last folder sync.
+        cloud_sync: rclone remote (e.g. ``mega:goon``) the folder is kept equal to
+            with ``rclone bisync`` before each folder sync; empty for none.
         volume_uuid: Identity of the stick the media lives on (from its
             ``.mediavault-vault`` marker); empty for local configs.
         volume_label: Stick name shown to the user while it is unplugged.
@@ -32,6 +34,7 @@ class VaultConfig:
     db_path: str = ""
     folder: str = ""
     folder_last_sync: str = ""
+    cloud_sync: str = ""
     # Set for configs whose media lives on a removable volume; folder_rel is
     # then the location inside that volume, not an absolute path.
     volume_uuid: str = ""
