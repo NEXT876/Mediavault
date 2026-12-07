@@ -113,6 +113,7 @@ class MainWindow(QMainWindow):
         # download is writing to instead of overwriting its entries.
         self._databases: dict[str, MediaDatabase] = {}
         self._scanning_dbs: set[MediaDatabase] = set()
+        self._cloud_plan: cloud_sync.Preview | None = None
         # Last resolved media location, used to notice a plugged or pulled volume.
         self._location = LibraryRoot()
 
@@ -618,6 +619,7 @@ class MainWindow(QMainWindow):
         box.setDefaultButton(QMessageBox.StandardButton.Cancel)
         if box.exec() != QMessageBox.StandardButton.Yes:
             return
+        self._cloud_plan = plan
         run_with_progress(
             self,
             "Gleiche Ordner mit der Cloud ab …",
@@ -728,10 +730,16 @@ class MainWindow(QMainWindow):
             return
         self._on_folder_synced(False)
         result = worker.result
+        plan, self._cloud_plan = getattr(self, "_cloud_plan", None), None
+        cloud = (
+            f"Cloud: {plan.copies} übertragen, {plan.deletes} gelöscht\n"
+            if plan
+            else ""
+        )
         QMessageBox.information(
             self,
             title,
-            f"{result.added} neu, {result.removed} entfernt (Datei gelöscht), "
+            f"{cloud}{result.added} neu, {result.removed} entfernt (Datei gelöscht), "
             f"{result.cleaned} doppelte Dateien gelöscht",
         )
 
@@ -742,7 +750,9 @@ class MainWindow(QMainWindow):
             phone.export_thumbs(
                 self.db,
                 location,
-                lambda e: p if (p := cache_path(e, scope)) and os.path.isfile(p) else "",
+                lambda e: (
+                    p if (p := cache_path(e, scope)) and os.path.isfile(p) else ""
+                ),
             )
         phone.sync(self.db, location, self.theme.name, load_wheel_configs())
 
