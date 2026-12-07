@@ -1,5 +1,5 @@
 import { login, restoreSession, logout, getFile, streamUrl, stopStream, answerRange, STREAM_MIN, cachedThumb, makeThumb, exportThumb, trash, upload, epoch, findLibrary, loadExport } from './mega.js'
-import { mediaKind, showsAsImage, knownContent, collectMedia, listFolders, sortEntries, isNetworkError, scoreTier, reloadOnReturn } from './logic.js'
+import { mediaKind, showsAsImage, knownContent, collectMedia, listFolders, sortEntries, isNetworkError, scoreTier, reloadOnReturn, createViewerGestures } from './logic.js'
 import * as scores from './scores.js'
 import { showRating, render as renderRating } from './rating.js'
 import * as random from './random.js'
@@ -426,6 +426,13 @@ let current = -1
 let viewUrl = null
 let token = 0
 let ctrl = null // aborts the download of the item the viewer left
+const viewportScale = () => window.visualViewport?.scale ?? 1
+const gestures = createViewerGestures()
+const touchCtx = e => ({
+  onFoot: Boolean(e.target?.closest?.('#vfoot')),
+  onButton: Boolean(e.target?.closest?.('button')),
+  scale: viewportScale(),
+})
 
 function clearMedia() {
   const v = $('vmedia').querySelector('video')
@@ -457,6 +464,7 @@ async function openNode(node) {
   ctrl?.abort()
   ctrl = new AbortController()
   clearMedia()
+  gestures.reset(viewportScale())
   $('again').hidden = !random.active()
   $('viewer').hidden = false
   document.documentElement.classList.add('viewing')
@@ -518,6 +526,7 @@ function closeViewer() {
   token++
   ctrl?.abort()
   clearMedia()
+  gestures.reset(viewportScale())
   showRating(null)
   $('viewer').hidden = true
   document.documentElement.classList.remove('viewing')
@@ -559,16 +568,21 @@ function chrome(show) {
   const v = $('vmedia').querySelector('video')
   if (show && v && !v.paused) idleTimer = setTimeout(() => $('viewer').classList.add('idle'), 3000)
 }
-let tap
-$('viewer').addEventListener('touchstart', e => { tap = e.changedTouches[0] }, { passive: true })
+$('viewer').addEventListener('touchstart', e => gestures.onTouchStart(e, touchCtx(e)), { passive: true })
+$('viewer').addEventListener('touchmove', e => gestures.onTouchMove(e, { scale: viewportScale() }), { passive: true })
 $('viewer').addEventListener('touchend', e => {
-  const s = tap, t = e.changedTouches[0]
-  tap = null
-  if (!s) return
-  if (e.target.closest('#vfoot')) return chrome(true) // using the bar or the panel keeps them shown
-  if (e.target.closest('button') || Math.hypot(t.clientX - s.clientX, t.clientY - s.clientY) > 10) return
-  chrome($('viewer').classList.contains('idle'))
+  const action = gestures.onTouchEnd(e, touchCtx(e))
+  if (action?.type === 'keep-chrome') chrome(true)
+  else if (action?.type === 'toggle-chrome') chrome($('viewer').classList.contains('idle'))
+  else if (action?.type === 'swipe') step(action.dir)
 }, { passive: true })
+$('viewer').addEventListener('touchcancel', e => gestures.onTouchCancel(e), { passive: true })
+$('viewer').addEventListener('gesturestart', () => gestures.onGestureStart(), { passive: true })
+$('viewer').addEventListener('gesturechange', () => gestures.onGestureChange(), { passive: true })
+$('viewer').addEventListener('gestureend', () => gestures.onGestureEnd(), { passive: true })
+window.visualViewport?.addEventListener('resize', () => {
+  if (!$('viewer').hidden) gestures.onViewportScale(viewportScale())
+})
 $('close').onclick = closeViewer
 $('vdel').onclick = async () => {
   const node = shown
@@ -608,15 +622,6 @@ $('speed').onclick = () => {
   if (v) v.defaultPlaybackRate = v.playbackRate = speed()
 }
 showSpeed()
-let touch = null
-$('viewer').addEventListener('touchstart', e => { touch = e.target.closest('#vfoot') ? null : e.changedTouches[0] }, { passive: true })
-$('viewer').addEventListener('touchend', e => {
-  if (!touch) return
-  const dx = e.changedTouches[0].clientX - touch.clientX
-  const dy = e.changedTouches[0].clientY - touch.clientY
-  touch = null
-  if (Math.abs(dx) >= 50 && Math.abs(dx) > Math.abs(dy)) step(dx < 0 ? 1 : -1)
-}, { passive: true })
 document.addEventListener('keydown', e => {
   if ($('viewer').hidden || e.target.id === 'rval') return // arrows move the cursor in the number field
   if (e.key === 'ArrowRight') step(1)

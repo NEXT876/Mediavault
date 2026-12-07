@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import {
   mediaKind, showsAsImage, fingerprint, fingerprintTime, videoKey, contentKey, parseRange, knownContent, mimeType, collectMedia, listFolders, sortEntries, uniqueName, isNetworkError,
   DATA_DIR, relPath, applyEvents, scoreTier, smartWeight, pickRandom, targetAngle, randomPool, parseEntries, contrastColor, labelFlipped, liveBatches, reloadOnReturn, RELOAD_AFTER, isBlankFrame,
+  createViewerGestures, PINCH_COOLDOWN_MS,
 } from './logic.js'
 
 test('mediaKind', () => {
@@ -260,3 +261,147 @@ test('fingerprintTime returns 0 for malformed or truncated strings and knownCont
   const known = knownContent(nodes)
   assert.equal(known.has(contentKey(nodes[1].attributes.c, 3)), true)
 })
+
+const pt = (id, x, y) => ({ identifier: id, clientX: x, clientY: y })
+const touchEv = (touches, changed = touches, extra = {}) => ({ touches, changedTouches: changed, ...extra })
+
+test('createViewerGestures: single-finger swipes, taps, vertical drag, and rapid consecutive swipes', () => {
+  const g = createViewerGestures()
+  // Swipe left -> next (dir: 1)
+  g.onTouchStart(touchEv([pt(1, 300, 200)]), { now: 100 })
+  g.onTouchMove(touchEv([pt(1, 200, 205)]), { now: 120 })
+  assert.deepEqual(g.onTouchEnd(touchEv([], [pt(1, 220, 205)]), { now: 140 }), { type: 'swipe', dir: 1 })
+  // Immediately swipe right (no cooldown after single-finger swipe) -> previous (dir: -1)
+  g.onTouchStart(touchEv([pt(2, 100, 200)]), { now: 150 })
+  assert.deepEqual(g.onTouchEnd(touchEv([], [pt(2, 180, 210)]), { now: 170 }), { type: 'swipe', dir: -1 })
+  // Vertical drag -> ignored
+  g.onTouchStart(touchEv([pt(3, 200, 200)]), { now: 200 })
+  assert.equal(g.onTouchEnd(touchEv([], [pt(3, 260, 300)]), { now: 230 }), null)
+  // Short drag (> 10px, < 50px) -> neither tap nor swipe
+  g.onTouchStart(touchEv([pt(4, 200, 200)]), { now: 300 })
+  assert.equal(g.onTouchEnd(touchEv([], [pt(4, 230, 200)]), { now: 320 }), null)
+  // Tap (<= 10px) -> toggle-chrome
+  g.onTouchStart(touchEv([pt(5, 200, 200)]), { now: 400 })
+  assert.deepEqual(g.onTouchEnd(touchEv([], [pt(5, 205, 204)]), { now: 420 }), { type: 'toggle-chrome' })
+})
+
+test('createViewerGestures: staggered 2-finger pinch-out and pinch-in never trigger swipe or tap', () => {
+  const g = createViewerGestures()
+  // Pinch-out: finger 1 lands, finger 2 lands, both move >50px apart, finger 2 lifts, finger 1 drifts and lifts
+  g.onTouchStart(touchEv([pt(1, 200, 200)], [pt(1, 200, 200)]), { now: 1000 })
+  g.onTouchStart(touchEv([pt(1, 210, 200), pt(2, 230, 200)], [pt(2, 230, 200)]), { now: 1020 })
+  g.onTouchMove(touchEv([pt(1, 120, 200), pt(2, 320, 200)]), { now: 1050 })
+  assert.equal(g.onTouchEnd(touchEv([pt(1, 120, 200)], [pt(2, 320, 200)]), { now: 1070 }), null)
+  assert.equal(g.onTouchEnd(touchEv([], [pt(1, 100, 200)]), { now: 1090 }), null)
+
+  // Pinch-in: finger 1 at 100, finger 2 at 350, move together, finger 1 lifts first, finger 2 drifts >50px before lifting
+  g.onTouchStart(touchEv([pt(1, 100, 200)], [pt(1, 100, 200)]), { now: 2000 })
+  g.onTouchStart(touchEv([pt(1, 100, 200), pt(2, 350, 200)], [pt(2, 350, 200)]), { now: 2020 })
+  g.onTouchMove(touchEv([pt(1, 200, 200), pt(2, 240, 200)]), { now: 2050 })
+  assert.equal(g.onTouchEnd(touchEv([pt(2, 240, 200)], [pt(1, 200, 200)]), { now: 2070 }), null)
+  assert.equal(g.onTouchEnd(touchEv([], [pt(2, 230, 200)]), { now: 2090 }), null)
+})
+
+test('createViewerGestures: simultaneous multi-touch start/end and 3-finger touch are ignored', () => {
+  const g = createViewerGestures()
+  g.onTouchStart(touchEv([pt(1, 100, 100), pt(2, 200, 100)], [pt(1, 100, 100), pt(2, 200, 100)]), { now: 1000 })
+  assert.equal(g.onTouchEnd(touchEv([], [pt(1, 10, 100), pt(2, 290, 100)]), { now: 1050 }), null)
+
+  // 3-finger touch
+  g.onTouchStart(touchEv([pt(1, 100, 100)]), { now: 2000 })
+  g.onTouchStart(touchEv([pt(1, 100, 100), pt(2, 150, 100), pt(3, 200, 100)], [pt(2, 150, 100), pt(3, 200, 100)]), { now: 2020 })
+  assert.equal(g.onTouchEnd(touchEv([pt(3, 200, 100)], [pt(1, 100, 100), pt(2, 150, 100)]), { now: 2040 }), null)
+  assert.equal(g.onTouchEnd(touchEv([], [pt(3, 300, 100)]), { now: 2060 }), null)
+})
+
+test('createViewerGestures: zoomed viewport blocks horizontal pan swipes while still allowing chrome taps', () => {
+  const g = createViewerGestures()
+  // 1-finger pan while zoomed in (scale 2.0) -> null
+  g.onTouchStart(touchEv([pt(1, 300, 200)]), { scale: 2.0, now: 1000 })
+  g.onTouchMove(touchEv([pt(1, 180, 200)]), { scale: 2.0, now: 1030 })
+  assert.equal(g.onTouchEnd(touchEv([], [pt(1, 150, 200)]), { scale: 2.0, now: 1060 }), null)
+
+  // 1-finger tap while zoomed in -> toggle-chrome
+  g.onTouchStart(touchEv([pt(2, 200, 200)]), { scale: 2.0, now: 1500 })
+  assert.deepEqual(g.onTouchEnd(touchEv([], [pt(2, 202, 201)]), { scale: 2.0, now: 1520 }), { type: 'toggle-chrome' })
+})
+
+test('createViewerGestures: zoom-out to scale 1.0 and rubber-band <1.0 pinch-in are suppressed', () => {
+  const g = createViewerGestures()
+  // Zoom out from 2.0 to 1.0
+  g.onTouchStart(touchEv([pt(1, 200, 200)]), { scale: 2.0, now: 1000 })
+  g.onTouchMove(touchEv([pt(1, 130, 200)]), { scale: 1.5, now: 1030 })
+  assert.equal(g.onTouchEnd(touchEv([], [pt(1, 100, 200)]), { scale: 1.0, now: 1060 }), null)
+
+  // Safari pinch-in rubber-band below 1.0 (0.9 on move, snaps back to 1.0 on end)
+  g.onTouchStart(touchEv([pt(2, 300, 200)]), { scale: 1.0, now: 2000 })
+  g.onTouchMove(touchEv([pt(2, 240, 200)]), { scale: 0.9, now: 2030 })
+  assert.equal(g.onTouchEnd(touchEv([], [pt(2, 200, 200)]), { scale: 1.0, now: 2060 }), null)
+})
+
+test('createViewerGestures: Safari gesture* events block touches and enforce PINCH_COOLDOWN_MS', () => {
+  const g = createViewerGestures()
+  // Alongside touches
+  g.onTouchStart(touchEv([pt(1, 300, 200)]), { now: 1000 })
+  g.onGestureStart({ now: 1010 })
+  g.onGestureChange({ now: 1030 })
+  g.onGestureEnd({ now: 1050 })
+  assert.equal(g.onTouchEnd(touchEv([], [pt(1, 180, 200)]), { now: 1070 }), null)
+
+  // Trackpad-only gesture followed by touch swipe within cooldown -> blocked
+  g.onGestureStart({ now: 2000 })
+  g.onGestureEnd({ now: 2100 })
+  g.onTouchStart(touchEv([pt(2, 300, 200)]), { now: 2150 })
+  assert.equal(g.onTouchEnd(touchEv([], [pt(2, 180, 200)]), { now: 2100 + PINCH_COOLDOWN_MS - 1 }), null)
+
+  // Single-finger swipe after cooldown -> allowed
+  g.onTouchStart(touchEv([pt(3, 300, 200)]), { now: 2100 + PINCH_COOLDOWN_MS })
+  assert.deepEqual(g.onTouchEnd(touchEv([], [pt(3, 180, 200)]), { now: 2100 + PINCH_COOLDOWN_MS + 20 }), { type: 'swipe', dir: 1 })
+})
+
+test('createViewerGestures: TouchEvent.scale, touchcancel, and visualViewport resize scale changes', () => {
+  const g = createViewerGestures()
+  // TouchEvent.scale !== 1 suppresses swipe
+  g.onTouchStart(touchEv([pt(1, 300, 200)]), { now: 1000 })
+  g.onTouchMove(touchEv([pt(1, 200, 200)], [pt(1, 200, 200)], { scale: 1.25 }), { now: 1020 })
+  assert.equal(g.onTouchEnd(touchEv([], [pt(1, 150, 200)]), { now: 1050 }), null)
+
+  // touchcancel cancels gesture
+  g.onTouchStart(touchEv([pt(2, 300, 200)]), { now: 2000 })
+  g.onTouchCancel(touchEv([]), { now: 2020 })
+  assert.equal(g.onTouchEnd(touchEv([], [pt(2, 150, 200)]), { now: 2040 }), null)
+
+  // Unchanged visualViewport scale (1.0) does not suppress swipe
+  g.onTouchStart(touchEv([pt(3, 300, 200)]), { scale: 1.0, now: 3000 })
+  g.onViewportScale(1.0, 3010)
+  assert.deepEqual(g.onTouchEnd(touchEv([], [pt(3, 180, 200)]), { scale: 1.0, now: 3030 }), { type: 'swipe', dir: 1 })
+
+  // Changed visualViewport scale suppresses swipe
+  g.onTouchStart(touchEv([pt(4, 300, 200)]), { scale: 1.0, now: 4000 })
+  g.onViewportScale(1.4, 4010)
+  assert.equal(g.onTouchEnd(touchEv([], [pt(4, 180, 200)]), { scale: 1.0, now: 4030 }), null)
+})
+
+test('createViewerGestures: #vfoot, buttons, identifier mismatch, and reset()', () => {
+  const g = createViewerGestures()
+  // #vfoot drag or tap -> keep-chrome (never swipe)
+  g.onTouchStart(touchEv([pt(1, 300, 500)]), { onFoot: true, now: 100 })
+  assert.deepEqual(g.onTouchEnd(touchEv([], [pt(1, 100, 500)]), { onFoot: true, now: 120 }), { type: 'keep-chrome' })
+
+  // Button tap or drag -> ignored
+  g.onTouchStart(touchEv([pt(2, 50, 50)]), { onButton: true, now: 200 })
+  assert.equal(g.onTouchEnd(touchEv([], [pt(2, 50, 50)]), { onButton: true, now: 220 }), null)
+  g.onTouchStart(touchEv([pt(3, 50, 50)]), { onButton: true, now: 300 })
+  assert.equal(g.onTouchEnd(touchEv([], [pt(3, 200, 50)]), { onButton: false, now: 320 }), null)
+
+  // Mismatched touch identifier on touchend -> null
+  g.onTouchStart(touchEv([pt(4, 300, 200)]), { now: 400 })
+  assert.equal(g.onTouchEnd(touchEv([], [pt(99, 100, 200)]), { now: 420 }), null)
+
+  // reset() clears in-flight gesture and cooldown
+  g.onGestureStart({ now: 500 })
+  g.reset(1.0)
+  g.onTouchStart(touchEv([pt(5, 300, 200)]), { scale: 1.0, now: 510 })
+  assert.deepEqual(g.onTouchEnd(touchEv([], [pt(5, 180, 200)]), { scale: 1.0, now: 530 }), { type: 'swipe', dir: 1 })
+})
+
