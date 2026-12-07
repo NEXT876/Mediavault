@@ -400,3 +400,52 @@ def test_export_thumbs_skips_unavailable_library(tmp_path):
     loc = LibraryRoot(folder=str(tmp_path / "missing"))
     phone.export_thumbs(db, loc, lambda entry: "")
     assert not os.path.exists(loc.folder)
+
+
+def test_sync_ignores_unsafe_applied_names(tmp_path):
+    folder = tmp_path / "lib"
+    folder.mkdir()
+    victim_outside = tmp_path / "victim.json"
+    victim_lib = folder / "photo.jpg"
+    victim_outside.write_text("keep", encoding="utf-8")
+    victim_lib.write_bytes(b"keep")
+
+    data_dir = folder / phone.DATA_DIR
+    changes = data_dir / phone.CHANGES_DIR
+    changes.mkdir(parents=True)
+    sub = changes / "nested"
+    sub.mkdir()
+    victim_sub = sub / "stay.json"
+    victim_sub.write_text("{}", encoding="utf-8")
+    valid = changes / "1-aaaaaaaa.json"
+    valid.write_text('{"version": 1, "events": []}', encoding="utf-8")
+    not_json = changes / "readme.txt"
+    not_json.write_text("stay", encoding="utf-8")
+
+    (data_dir / phone.EXPORT_NAME).write_text(
+        json.dumps(
+            {
+                "version": 1,
+                "applied": [
+                    "../../victim.json",
+                    "../photo.jpg",
+                    str(victim_outside),
+                    "nested/stay.json",
+                    "readme.txt",
+                    "1-aaaaaaaa.json",
+                ],
+                "items": {},
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    db = MediaDatabase(str(tmp_path / "m.json"))
+    phone.sync(db, LibraryRoot(folder=str(folder)), "dark", {})
+
+    assert victim_outside.exists()
+    assert victim_lib.exists()
+    assert victim_sub.exists()
+    assert not_json.exists()
+    assert not valid.exists()
+    assert read_export(LibraryRoot(folder=str(folder)))["applied"] == ["1-aaaaaaaa.json"]

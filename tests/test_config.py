@@ -271,3 +271,82 @@ def test_known_keys_win_over_extra(tmp_path):
     save_configs([config], "a.json", str(path))
     stored = json.loads(path.read_text(encoding="utf-8"))["configs"][0]
     assert stored["name"] == "A"
+
+
+def test_partial_corrupt_configs_keeps_valid_entries(tmp_path):
+    path = tmp_path / "configs.json"
+    path.write_text(
+        json.dumps(
+            {
+                "last": "a.json",
+                "configs": [
+                    {"name": "A", "db_path": "a.json"},
+                    "broken-entry",
+                    123,
+                ],
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    configs, last = load_configs(str(path))
+
+    assert [(c.name, c.db_path) for c in configs] == [("A", "a.json")]
+    assert last == "a.json"
+
+
+def test_save_configs_backs_up_corrupt_file_before_overwriting(tmp_path):
+    from mediavault.config import is_configs_corrupt
+
+    path = tmp_path / "configs.json"
+    assert not is_configs_corrupt(str(path))
+    path.write_text("{corrupt", encoding="utf-8")
+    assert is_configs_corrupt(str(path))
+
+    save_configs([VaultConfig("Neu", MODE_NORMAL, "n.json")], "n.json", str(path))
+
+    backups = list(tmp_path.glob("configs.json.corrupt.*"))
+    assert len(backups) == 1
+    assert backups[0].read_text(encoding="utf-8") == "{corrupt"
+    if os.name == "posix":
+        assert (os.stat(backups[0]).st_mode & 0o777) == 0o600
+    assert not is_configs_corrupt(str(path))
+
+
+def test_save_configs_refuses_overwrite_when_corrupt_backup_fails(
+    tmp_path, monkeypatch
+):
+    path = tmp_path / "configs.json"
+    path.write_text("{corrupt", encoding="utf-8")
+
+    def fail_copy(*_args, **_kwargs):
+        raise OSError("disk full")
+
+    monkeypatch.setattr("mediavault.config.shutil.copy", fail_copy)
+    with pytest.raises(OSError):
+        save_configs([VaultConfig("Neu", MODE_NORMAL, "n.json")], "n.json", str(path))
+    assert path.read_text(encoding="utf-8") == "{corrupt"
+
+
+def test_build_log_handlers_handles_missing_stderr_and_unwritable_dir(
+    tmp_path, monkeypatch
+):
+    import logging.handlers
+
+    from mediavault.config import _build_log_handlers
+
+    log_file = tmp_path / "logs" / "mediavault.log"
+    monkeypatch.setattr("mediavault.config.sys.stderr", None)
+    handlers = _build_log_handlers(str(log_file))
+    try:
+        assert len(handlers) == 1
+        assert isinstance(handlers[0], logging.handlers.RotatingFileHandler)
+    finally:
+        for h in handlers:
+            h.close()
+
+    monkeypatch.setattr(
+        "mediavault.config.os.makedirs",
+        lambda *_a, **_kw: (_ for _ in ()).throw(OSError("ro")),
+    )
+    assert _build_log_handlers(str(log_file)) == []

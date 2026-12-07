@@ -256,6 +256,18 @@ def write_export(
     )
 
 
+def _is_safe_change_name(name: object) -> bool:
+    """Return True if ``name`` is a plain ``.json`` filename without path segments."""
+    return (
+        isinstance(name, str)
+        and name.endswith(".json")
+        and "/" not in name
+        and "\\" not in name
+        and os.path.basename(name) == name
+        and name not in (".", "..")
+    )
+
+
 def sync(
     db: MediaDatabase,
     location: LibraryRoot,
@@ -282,7 +294,11 @@ def sync(
         if os.path.exists(export):
             try:
                 with open(export, encoding="utf-8") as f:
-                    applied = [n for n in json.load(f)["applied"] if isinstance(n, str)]
+                    applied = [
+                        n
+                        for n in json.load(f)["applied"]
+                        if _is_safe_change_name(n)
+                    ]
             except (OSError, ValueError, KeyError, TypeError):
                 logger.warning("Unreadable phone export %s, rewriting it", export)
                 broken = True
@@ -295,8 +311,13 @@ def sync(
         done, pending[:] = list(pending), []
         # Also files that came back after being applied (e.g. a MEGA re-sync).
         for name in applied + done:
+            if not _is_safe_change_name(name):
+                continue
+            target = os.path.join(changes, name)
+            if not volumes.is_inside(target, changes):
+                continue
             with suppress(OSError):
-                os.remove(os.path.join(changes, name))
+                os.remove(target)
     except Exception:
         logger.warning("Phone sync failed", exc_info=True)
         return 0

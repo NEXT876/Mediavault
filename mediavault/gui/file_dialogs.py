@@ -78,9 +78,13 @@ def _native_pick(
 
     try:
         result = subprocess.run(cmd, capture_output=True, text=True, check=False)
+        if result.returncode == 1:
+            return []
         if result.returncode != 0:
             return None
         output = result.stdout.strip()
+        if not output:
+            return []
         if not multiple:
             return [output]
         return [path for path in output.split("\n") if path]

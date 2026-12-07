@@ -239,3 +239,19 @@ def test_malformed_workflow_is_not_ai_metadata(tmp_path):
     _write_png(path, [_text_chunk("prompt", json.dumps(workflow))])
 
     assert extract_ai_metadata(str(path)) is None
+
+
+def test_oversized_text_and_itxt_chunks_are_skipped(tmp_path, monkeypatch):
+    from mediavault import ai_meta
+
+    monkeypatch.setattr(ai_meta, "_MAX_TEXT_CHUNK", 128)
+    big_graph = json.dumps(_comfy_graph())
+    assert len(big_graph) > 128
+
+    big_text = tmp_path / "big_text.png"
+    _write_png(big_text, [_text_chunk("prompt", big_graph)])
+    assert extract_ai_metadata(str(big_text)) is None
+
+    big_itxt = tmp_path / "big_itxt.png"
+    _write_png(big_itxt, [_itxt_chunk("prompt", big_graph, compressed=True)])
+    assert extract_ai_metadata(str(big_itxt)) is None

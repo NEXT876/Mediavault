@@ -127,16 +127,25 @@ class MediaDatabase:
         Returns:
             Number of entries whose paths were rewritten.
         """
-        changed = 0
-        for entry in self.snapshot():
-            image = volumes.stored_path(entry.image_path, root)
-            video = volumes.stored_path(entry.video_link, root)
-            if (image, video) != (entry.image_path, entry.video_link):
-                entry.image_path, entry.video_link = image, video
-                changed += 1
-        if changed:
-            self.save()
-        return changed
+        with self._lock:
+            if self.read_only:
+                logger.warning("Not saved, file was unreadable: %s", self.filepath)
+                return 0
+            previous: list[tuple[MediaItem, str, str]] = []
+            for entry in self.entries:
+                image = volumes.stored_path(entry.image_path, root)
+                video = volumes.stored_path(entry.video_link, root)
+                if (image, video) != (entry.image_path, entry.video_link):
+                    previous.append((entry, entry.image_path, entry.video_link))
+                    entry.image_path, entry.video_link = image, video
+            if previous:
+                try:
+                    self.save()
+                except OSError:
+                    for entry, old_img, old_vid in previous:
+                        entry.image_path, entry.video_link = old_img, old_vid
+                    raise
+            return len(previous)
 
     def save(self) -> None:
         """Write all entries atomically to the JSON file.
@@ -159,14 +168,29 @@ class MediaDatabase:
     def add(self, entry: MediaItem) -> None:
         """Append one entry and persist the database."""
         with self._lock:
+            if self.read_only:
+                logger.warning("Not saved, file was unreadable: %s", self.filepath)
+                return
             self.entries.append(entry)
-            self.save()
+            try:
+                self.save()
+            except OSError:
+                self.entries.pop()
+                raise
 
     def add_many(self, entries: Iterable[MediaItem]) -> None:
         """Append several entries and persist once."""
         with self._lock:
+            if self.read_only:
+                logger.warning("Not saved, file was unreadable: %s", self.filepath)
+                return
+            prev_len = len(self.entries)
             self.entries.extend(entries)
-            self.save()
+            try:
+                self.save()
+            except OSError:
+                del self.entries[prev_len:]
+                raise
 
     def delete_multiple(self, entries_to_delete: Iterable[MediaItem]) -> None:
         """Remove the given entries and persist the database.
@@ -174,9 +198,17 @@ class MediaDatabase:
         Only the database entries are removed; the media files stay on disk.
         """
         with self._lock:
+            if self.read_only:
+                logger.warning("Not saved, file was unreadable: %s", self.filepath)
+                return
             doomed = set(entries_to_delete)
+            previous = self.entries
             self.entries = [e for e in self.entries if e not in doomed]
-            self.save()
+            try:
+                self.save()
+            except OSError:
+                self.entries = previous
+                raise
 
     def snapshot(self) -> list[MediaItem]:
         """Return a copy of the entry list taken under the lock."""

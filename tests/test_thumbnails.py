@@ -102,3 +102,56 @@ def test_changed_content_gets_a_fresh_preview(tmp_path):
     image = load_thumbnail(entry)
 
     assert (image.width(), image.height()) == (20, 40)
+
+
+def test_custom_video_preview_invalidates_cache_key_and_renders(tmp_path):
+    from mediavault.models import MediaType
+
+    cover1 = _write_image(tmp_path / "cover1.png", 30, 10)
+    cover2 = _write_image(tmp_path / "cover2.png", 10, 30)
+    entry = MediaItem(
+        title="clip",
+        entry_type=MediaType.VIDEO,
+        video_link=str(tmp_path / "clip.mp4"),
+        content_hash="same-video-hash",
+    )
+    frame_key = thumbnails.cache_key(entry, "s1")
+
+    entry.image_path = cover1
+    key1 = thumbnails.cache_key(entry, "s1")
+    img1 = load_thumbnail(entry, scope="s1")
+
+    entry.image_path = cover2
+    key2 = thumbnails.cache_key(entry, "s1")
+    img2 = load_thumbnail(entry, scope="s1")
+
+    assert key1 != frame_key
+    assert key2 != key1
+    assert (img1.width(), img1.height()) == (30, 10)
+    assert (img2.width(), img2.height()) == (10, 30)
+
+
+def test_concurrent_write_cache_uses_unique_temp_files(tmp_path):
+    import threading
+
+    entry = MediaItem(title="a", image_path=_write_image(tmp_path / "a.png", 40, 20))
+    image = QImage(40, 20, QImage.Format.Format_RGB32)
+    image.fill(0x00FF00)
+    errors = []
+
+    def writer():
+        try:
+            for _ in range(5):
+                thumbnails._write_cache(entry, image)
+        except Exception as exc:  # pragma: no cover
+            errors.append(exc)
+
+    threads = [threading.Thread(target=writer) for _ in range(4)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+
+    assert errors == []
+    assert os.path.isfile(thumbnails.cache_path(entry))
+    assert not list((tmp_path / "thumbs").glob("*.tmp"))

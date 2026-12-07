@@ -1,7 +1,7 @@
 name: CI
 
-# CI runs on every pull request, never on plain pushes. The release pull
-# request (develop -> main) also publishes the coverage badge.
+# CI runs on every pull request, never on plain pushes. The coverage badge
+# is published by coverage-badge.yml after a release is pushed to main.
 on:
   pull_request:
 
@@ -9,8 +9,7 @@ jobs:
   test:
     runs-on: ubuntu-latest
     permissions:
-      # Write access is only used by the coverage badge step on PRs into main.
-      contents: write
+      contents: read
     env:
       QT_QPA_PLATFORM: offscreen
     steps:
@@ -42,31 +41,3 @@ jobs:
         run: pytest -q --cov=mediavault
       - name: Mobile tests
         run: node --test mobile/*.test.js
-      - name: Coverage badge
-        if: github.base_ref == 'main'
-        run: |
-          pct=$(coverage report --format=total)
-          dir="$RUNNER_TEMP/badges"
-          if git fetch --depth=1 origin badges; then
-            git worktree add -B badges "$dir" FETCH_HEAD
-          else
-            git worktree add --orphan -b badges "$dir"
-          fi
-          python -c '
-          import json, sys
-          pct = int(sys.argv[1])
-          color = next(c for limit, c in ((90, "brightgreen"), (80, "green"),
-                       (70, "yellow"), (60, "orange"), (0, "red")) if pct >= limit)
-          print(json.dumps({"schemaVersion": 1, "label": "coverage",
-                            "message": f"{pct}%", "color": color}))
-          ' "$pct" > "$dir/coverage.json"
-          cd "$dir"
-          git add coverage.json
-          if git diff --cached --quiet; then
-            echo "Coverage unchanged: $pct%"
-            exit 0
-          fi
-          git -c user.name="github-actions[bot]" \
-            -c user.email="41898282+github-actions[bot]@users.noreply.github.com" \
-            commit -q -m "Coverage $pct%"
-          git push origin HEAD:badges

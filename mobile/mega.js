@@ -193,9 +193,15 @@ export async function upload(folder, file, onProgress, known = new Set()) {
   const up = folder.upload({ name, size: file.size, attributes })
   up.on?.('progress', p => onProgress?.(p.bytesUploaded, p.bytesTotal))
   // a failed transfer emits 'error' on the stream; without a listener it would throw and never settle up.complete
+  const writeState = { aborted: false, onAbort: null }
+  const stopWrite = () => { writeState.aborted = true; writeState.onAbort?.() }
   const done = new Promise((res, rej) => { up.on?.('error', rej); up.complete.then(res, rej) })
-  await Promise.race([writeChunks(up, file), done])
+  done.then(stopWrite, stopWrite)
+  const writing = writeChunks(up, file, writeState)
+  writing.catch(() => {})
+  await Promise.race([writing, done])
   const node = await done
+  if (gen !== generation) return node
   keys.forEach(k => known.add(k))
   const keep = async () => {
     await cachePut('mv-files', './f/' + node.nodeId, new Blob([file], { type: mimeType(name) }), gen)
@@ -258,14 +264,28 @@ export function newChangeName() {
 // Writes a change file the PC applies later; returns its name. The caller reserves `name` first so a retry reuses it.
 // Feeds the file to the upload stream 1 MB at a time: a whole video in memory, plus megajs's encrypted
 // copy of it, gets the page killed by iOS.
-async function writeChunks(stream, file) {
+async function writeChunks(stream, file, state = { aborted: false, onAbort: null }) {
   const CHUNK = 1 << 20
   for (let pos = 0; pos < file.size; pos += CHUNK) {
+    if (state.aborted) return
     const chunk = new Uint8Array(await file.slice(pos, pos + CHUNK).arrayBuffer())
-    if (!stream.write(chunk)) await new Promise(res => stream.once('drain', res))
+    if (state.aborted) return
+    if (!stream.write(chunk)) {
+      await new Promise(res => {
+        const finish = () => {
+          state.onAbort = null
+          stream.off?.('drain', finish)
+          stream.removeListener?.('drain', finish)
+          res()
+        }
+        state.onAbort = finish
+        stream.once('drain', finish)
+      })
+    }
   }
+  if (state.aborted) return
   stream.end()
-  return new Promise(() => {}) // the upload finishes with `done`
+  return new Promise(res => { state.onAbort = res }) // settles when aborted or `done` completes
 }
 // Videos above this are streamed through sw.js instead of being downloaded whole and cached.
 export const STREAM_MIN = 10e6
@@ -283,6 +303,7 @@ const streamed = new Map() // nodeId -> node the service worker may ask for
 let active = null // { node, url, resolvedUrl, key, resolvedKey, blocks, probes, prefetchRun, prefetchHead, prefetchWorkers, demand, waiters }
 
 export function stopStream() {
+  streamed.clear()
   if (!active) return
   const s = active
   active = null
@@ -554,8 +575,8 @@ function schedulePrefetch(s, fromBlock) {
 // URL the service worker answers for `node`, or null without one (first visit, private mode).
 export function streamUrl(node) {
   if (!navigator.serviceWorker?.controller) return null
-  streamed.set(node.nodeId, node)
   const s = getStream(node)
+  streamed.set(node.nodeId, node)
   const totalBlocks = Math.ceil(node.size / STREAM_BLOCK)
   // Warm up the tail block first: iPhone .mov files store their moov index at the end of the file.
   if (totalBlocks > 1) loadBlock(s, totalBlocks - 1, true, true)
@@ -567,6 +588,7 @@ export function streamUrl(node) {
 export async function answerRange(data, port) {
   const node = streamed.get(data.id)
   if (!node) return port.postMessage({ error: 'unknown' })
+  if (active && active.node !== node) return port.postMessage({ error: 'stopped' })
   const r = parseRange(data.range, node.size, STREAM_BLOCK)
   if (!r) return port.postMessage({ invalid: true, size: node.size })
   const s = getStream(node)

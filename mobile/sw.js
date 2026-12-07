@@ -56,10 +56,28 @@ async function serve(e, id) {
   return new Response(null, { status: 404 })
 }
 
+const ASK_TIMEOUT = 20000
+
 function ask(client, msg) {
   return new Promise(resolve => {
     const ch = new MessageChannel()
-    ch.port1.onmessage = ({ data }) => resolve(data)
-    client.postMessage(msg, [ch.port2])
+    let settled = false
+    const finish = data => {
+      if (settled) return
+      settled = true
+      clearTimeout(timer)
+      ch.port1.onmessage = null
+      ch.port1.onmessageerror = null
+      try { ch.port1.close() } catch {}
+      resolve(data)
+    }
+    const timer = setTimeout(() => finish({ error: 'timeout' }), ASK_TIMEOUT)
+    ch.port1.onmessage = ({ data }) => finish(data ?? { error: 'empty response' })
+    ch.port1.onmessageerror = () => finish({ error: 'messageerror' })
+    try {
+      client.postMessage(msg, [ch.port2])
+    } catch {
+      finish({ error: 'postMessage failed' })
+    }
   })
 }

@@ -258,3 +258,50 @@ def test_scan_does_not_import_a_video_preview_as_a_picture(tmp_path):
 
     assert result.added == 0
     assert len(db.entries) == 1
+
+
+def test_entry_files_and_drop_vanished_handle_filesystem_root_folder(
+    tmp_path, monkeypatch
+):
+    # Simulate a drive root (e.g. E:\ on Windows or / on POSIX) where
+    # os.path.abspath(folder) already ends with os.sep.
+    root = tmp_path / "drive"
+    root.mkdir()
+    clip = _touch(root / "clip.mp4", b"v")
+    preview = _touch(root / "clip.jpg", b"p")
+    keep = _touch(root / "keep.png", b"k")
+    gone = str(root / "gone.png")
+    outside = _touch(tmp_path / "outside.png", b"o")
+    rubbish = _touch(root / "_MediaVault" / "thumbs" / "p.webp", b"t")
+
+    real_abspath = os.path.abspath
+    fake_drive = os.sep + "fake_drive" + os.sep
+
+    def fake_abspath(p):
+        norm = real_abspath(p)
+        prefix = str(root)
+        if norm == prefix:
+            return fake_drive
+        if norm.startswith(prefix + os.sep):
+            return fake_drive + norm[len(prefix) + 1 :]
+        return norm
+
+    from mediavault import volumes
+
+    monkeypatch.setattr(os.path, "abspath", fake_abspath)
+    location = LibraryRoot(folder=str(root))
+    video = MediaItem(
+        "c", entry_type=MediaType.VIDEO, video_link=clip, image_path=preview
+    )
+    assert library.entry_files(video, location) == [clip, preview]
+    assert not volumes.is_inside(outside, str(root))
+
+    db = MediaDatabase(str(tmp_path / "db.json"))
+    db.entries = [
+        MediaItem("keep", image_path=keep),
+        MediaItem("gone", image_path=gone),
+        MediaItem("outside", image_path=outside),
+        MediaItem("thumb", image_path=rubbish),
+    ]
+    assert library.drop_vanished(db, location) == 1
+    assert [e.title for e in db.entries] == ["keep", "outside"]
