@@ -162,7 +162,7 @@ class DetailDialog(QDialog):
         title_lbl.setWordWrap(True)
         layout.addWidget(title_lbl)
 
-        grp_text = f"📂 {self.entry.group}" if self.entry.group else "📂 Keine Gruppe"
+        grp_text = f"▸ {self.entry.group}" if self.entry.group else "▸ Keine Gruppe"
         grp_lbl = QLabel(grp_text)
         grp_lbl.setObjectName("MutedLabel")
         grp_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
@@ -224,7 +224,7 @@ class DetailDialog(QDialog):
         buttons = QHBoxLayout()
         buttons.setSpacing(8)
         btn_edit = button(
-            "✏️  Manuell bearbeiten",
+            "✎  Manuell bearbeiten",
             "secondary",
             self._trigger_edit,
             cursor=True,
@@ -245,7 +245,14 @@ class DetailDialog(QDialog):
 
     def _persist_stats(self) -> None:
         """Save the database and refresh the statistics line."""
-        self.db.save()
+        try:
+            self.db.save()
+        except OSError as exc:
+            QMessageBox.warning(
+                self,
+                "Speichern fehlgeschlagen",
+                f"Die Mediathek konnte nicht gespeichert werden:\n{exc}",
+            )
         self.lbl_stats.setText(self._get_stats_text())
 
     def _play_media(self) -> None:
@@ -266,9 +273,10 @@ class DetailDialog(QDialog):
             )
             return
         file_dialogs.open_file(path)
-        self.entry.watched_counter += 1
-        self.entry.last_watched = time.time()
-        self._persist_stats()
+        if not self.db.read_only:
+            self.entry.watched_counter += 1
+            self.entry.last_watched = time.time()
+            self._persist_stats()
 
     def _apply_rating(self, rating: int) -> None:
         """Apply a 1-5 rating with the phone's rules and persist it.
@@ -276,6 +284,13 @@ class DetailDialog(QDialog):
         Also counts a rating and a viewing and sets the last viewing time, which
         lowers the entry's weight in smart random picks.
         """
+        if self.db.read_only:
+            QMessageBox.warning(
+                self,
+                "Mediathek schreibgeschützt",
+                "Die Mediathek ist schreibgeschützt. Änderungen sind gesperrt.",
+            )
+            return
         phone.apply_event(
             self.entry, {"kind": "rate", "value": rating, "at": time.time()}
         )
@@ -447,6 +462,14 @@ class EditDialog(QDialog):
         except OSError:
             file_hash = self.entry.content_hash if self.entry else ""
 
+        if self.db.read_only:
+            QMessageBox.warning(
+                self,
+                "Mediathek schreibgeschützt",
+                "Die Mediathek ist schreibgeschützt. Änderungen sind gesperrt.",
+            )
+            return
+
         if self.entry:
             self.entry.title = title
             self.entry.group = group
@@ -456,7 +479,7 @@ class EditDialog(QDialog):
             self.entry.score = score
             self.entry.content_hash = file_hash
         else:
-            self.entry = MediaItem(
+            new_entry = MediaItem(
                 title,
                 img,
                 score,
@@ -467,7 +490,16 @@ class EditDialog(QDialog):
                 ai_meta=dict(self.ai_meta),
                 content_hash=file_hash,
             )
-            self.db.add(self.entry)
+            try:
+                self.db.add(new_entry)
+            except OSError as exc:
+                QMessageBox.warning(
+                    self,
+                    "Speichern fehlgeschlagen",
+                    f"Der Eintrag konnte nicht gespeichert werden:\n{exc}",
+                )
+                return
+            self.entry = new_entry
 
         self.accept()
 
@@ -545,8 +577,8 @@ class GroupRandomDialog(QDialog):
         button_row = QHBoxLayout()
         button_row.setSpacing(8)
         btn_cancel = button("Abbrechen", "ghost", self.reject)
-        btn_normal = button("🎲  Normal", "secondary", lambda: self._execute(False))
-        btn_smart = button("⚖️  Smart", "primary", lambda: self._execute(True))
+        btn_normal = button("⚄  Normal", "secondary", lambda: self._execute(False))
+        btn_smart = button("⚖  Smart", "primary", lambda: self._execute(True))
         button_row.addWidget(btn_cancel)
         button_row.addStretch()
         button_row.addWidget(btn_normal)
@@ -728,16 +760,41 @@ class ConfigDialog(QDialog):
         config = self._selected()
         if config is None:
             return
+        try:
+            save_configs(self.configs, config.db_path)
+        except OSError as exc:
+            QMessageBox.warning(
+                self,
+                "Speichern fehlgeschlagen",
+                f"Die Konfiguration konnte nicht gespeichert werden:\n{exc}",
+            )
+            return
         self.selected_config = config
-        save_configs(self.configs, config.db_path)
         self.accept()
 
     def _edit_selected(self) -> None:
         """Edit name, mode and folder of the highlighted config and save at once."""
         config = self._selected()
-        if config is None or not EditConfigDialog(self, config, self.configs).exec():
+        if config is None:
             return
-        save_configs(self.configs, self._current_db_path)
+        old = (config.name, config.mode, config.folder, config.folder_last_sync)
+        if not EditConfigDialog(self, config, self.configs).exec():
+            return
+        try:
+            save_configs(self.configs, self._current_db_path)
+        except OSError as exc:
+            (
+                config.name,
+                config.mode,
+                config.folder,
+                config.folder_last_sync,
+            ) = old
+            QMessageBox.warning(
+                self,
+                "Speichern fehlgeschlagen",
+                f"Die Konfiguration konnte nicht gespeichert werden:\n{exc}",
+            )
+            return
         self.list_configs.currentItem().setText(self._item_text(config))
         self.changed = True
 
@@ -767,8 +824,18 @@ class ConfigDialog(QDialog):
         )
         if answer != QMessageBox.StandardButton.Yes:
             return
+        idx = self.configs.index(config)
         self.configs.remove(config)
-        save_configs(self.configs, self._current_db_path)
+        try:
+            save_configs(self.configs, self._current_db_path)
+        except OSError as exc:
+            self.configs.insert(idx, config)
+            QMessageBox.warning(
+                self,
+                "Speichern fehlgeschlagen",
+                f"Die Konfiguration konnte nicht gespeichert werden:\n{exc}",
+            )
+            return
         self.list_configs.takeItem(self.list_configs.currentRow())
         self.changed = True
 
@@ -795,7 +862,16 @@ class ConfigDialog(QDialog):
             name, self.combo_mode.currentData(), folder, self.configs
         )
         self.configs.append(config)
-        save_configs(self.configs, config.db_path)
+        try:
+            save_configs(self.configs, config.db_path)
+        except OSError as exc:
+            self.configs.pop()
+            QMessageBox.warning(
+                self,
+                "Speichern fehlgeschlagen",
+                f"Die Konfiguration konnte nicht gespeichert werden:\n{exc}",
+            )
+            return
         self.selected_config = config
         self.accept()
 

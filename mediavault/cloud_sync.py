@@ -1,0 +1,82 @@
+"""Keep a library folder equal to an rclone remote (e.g. MEGA) in both directions."""
+
+import re
+import shutil
+import subprocess
+from collections.abc import Callable
+from dataclasses import dataclass, field
+
+# Lines of ``--dry-run``: "<file>: Skipped copy|delete|update as --dry-run ...".
+_PLANNED = re.compile(r"NOTICE: (.+?): Skipped (copy|delete|update|move)\b")
+_PERCENT = re.compile(r"(\d+)%, (.*)$")
+
+
+@dataclass
+class Preview:
+    """What a sync would do: files to copy or update, files to delete, examples."""
+
+    copies: int = 0
+    deletes: int = 0
+    names: list[str] = field(default_factory=list)
+
+    @property
+    def empty(self) -> bool:
+        """Return True when nothing would change."""
+        return not (self.copies or self.deletes)
+
+
+def _rclone(remote: str, folder: str, *flags: str) -> list[str]:
+    """Return the ``rclone bisync`` command line; raise if rclone is missing.
+
+    ``--size-only`` because MEGA stores no modification times. The first run of a
+    pair needs ``rclone bisync … --resync`` by hand once (rclone's own rule).
+    """
+    exe = shutil.which("rclone")
+    if not exe:
+        raise RuntimeError("rclone ist nicht installiert (sudo dnf install rclone).")
+    return [exe, "bisync", remote, folder, "--size-only", *flags]
+
+
+def _fail(output: str) -> RuntimeError:
+    return RuntimeError(output.strip()[-600:])
+
+
+def preview(remote: str, folder: str) -> Preview:
+    """Run a ``--dry-run`` and count what the real sync would change."""
+    result = subprocess.run(
+        _rclone(remote, folder, "--dry-run"),
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if result.returncode:
+        raise _fail(result.stderr or result.stdout)
+    plan = Preview()
+    for name, action in _PLANNED.findall(result.stderr):
+        if action == "delete":
+            plan.deletes += 1
+        else:
+            plan.copies += 1
+        plan.names.append(
+            f"{'löschen' if action == 'delete' else 'übertragen'}: {name}"
+        )
+    return plan
+
+
+def bisync(
+    remote: str, folder: str, report: Callable[[int, str], None] | None = None
+) -> None:
+    """Run the sync; ``report(percent, text)`` gets the progress about every second."""
+    proc = subprocess.Popen(
+        _rclone(remote, folder, "--stats", "1s", "--stats-one-line", "-v"),
+        stderr=subprocess.PIPE,
+        text=True,
+    )
+    tail: list[str] = []
+    for line in proc.stderr:
+        tail = [*tail[-9:], line]
+        found = _PERCENT.search(line.strip())
+        if found and report:
+            report(int(found.group(1)), found.group(2))
+    if proc.wait():
+        raise _fail("".join(tail))

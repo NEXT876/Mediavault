@@ -147,11 +147,11 @@ class StickDialog(QDialog):
                 owners = (c.name for c in self.configs if c.volume_uuid == info.uuid)
                 owner = next(owners, "")
                 state = f"Config \u201e{owner}\u201c" if owner else "noch nicht zugeordnet"
-                text = f"🔌 {info.label or root} · {root} · {state}"
+                text = f"↯ {info.label or root} · {root} · {state}"
                 if self.config.volume_uuid and info.uuid == self.config.volume_uuid:
                     preselect = index
             else:
-                text = f"💾 {root} · kein Stick"
+                text = f"▪ {root} · kein Stick"
             item = QListWidgetItem(text)
             item.setData(Qt.ItemDataRole.UserRole, root)
             self.list_volumes.addItem(item)
@@ -203,9 +203,18 @@ class StickDialog(QDialog):
             )
             if answer != QMessageBox.StandardButton.Yes:
                 return
-            info = volumes.write_marker(
-                actual_root, label=os.path.basename(actual_root.rstrip("\\/")) or actual_root
-            )
+            try:
+                info = volumes.write_marker(
+                    actual_root,
+                    label=os.path.basename(actual_root.rstrip("\\/")) or actual_root,
+                )
+            except OSError as exc:
+                QMessageBox.warning(
+                    self,
+                    "Stick registrieren",
+                    f"Der Stick konnte nicht registriert werden:\n{exc}",
+                )
+                return
             self._fill_volumes()
             if actual_root in self._roots:
                 self.list_volumes.setCurrentRow(self._roots.index(actual_root))
@@ -228,11 +237,31 @@ class StickDialog(QDialog):
         """
         if not self._volume_uuid:
             return
+        old = (
+            self.config.volume_uuid,
+            self.config.volume_label,
+            self.config.folder_rel,
+            self.config.folder,
+        )
         self.config.volume_uuid = self._volume_uuid
         self.config.volume_label = self._volume_label
         self.config.folder_rel = self._folder_rel
         self.config.folder = ""
-        save_configs(self.configs, self.config.db_path)
+        try:
+            save_configs(self.configs, self.config.db_path)
+        except OSError as exc:
+            (
+                self.config.volume_uuid,
+                self.config.volume_label,
+                self.config.folder_rel,
+                self.config.folder,
+            ) = old
+            QMessageBox.warning(
+                self,
+                "Speichern fehlgeschlagen",
+                f"Die Konfiguration konnte nicht gespeichert werden:\n{exc}",
+            )
+            return
         self.target_db_path = self.config.db_path
         self.migrate_root = self._mount
         self.accept()
@@ -264,6 +293,15 @@ class StickDialog(QDialog):
             folder_rel=self._folder_rel,
         )
         self.configs.append(config)
-        save_configs(self.configs, config.db_path)
+        try:
+            save_configs(self.configs, config.db_path)
+        except OSError as exc:
+            self.configs.pop()
+            QMessageBox.warning(
+                self,
+                "Speichern fehlgeschlagen",
+                f"Die Konfiguration konnte nicht gespeichert werden:\n{exc}",
+            )
+            return
         self.target_db_path = config.db_path
         self.accept()

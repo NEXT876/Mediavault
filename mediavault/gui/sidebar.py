@@ -17,7 +17,7 @@ from mediavault.gui.theme import THEME_LABELS
 from mediavault.gui.widgets import button, hint_label
 from mediavault.models import MediaType
 
-_THEME_ICONS = {"dark": "🌙", "light": "☀️", "neon": "✨"}
+_THEME_ICONS = {"dark": "☾", "light": "☀", "neon": "✦"}
 
 # Pages besides the library views; MediaType values name the library views.
 DOWNLOADS = "downloads"
@@ -105,15 +105,15 @@ class Sidebar(QWidget):
 
         layout.addWidget(_section_label("ANSICHTEN"))
         self._view_buttons = {
-            MediaType.IMAGE: _nav_button("🖼️  Bilder", checkable=True),
-            MediaType.VIDEO: _nav_button("🎬  Videos", checkable=True),
+            MediaType.IMAGE: _nav_button("▣  Bilder", checkable=True),
+            MediaType.VIDEO: _nav_button("▶  Videos", checkable=True),
         }
         for view, btn in self._view_buttons.items():
             btn.clicked.connect(lambda _=False, v=view: self.view_requested.emit(v))
             layout.addWidget(btn)
 
         layout.addWidget(_section_label("SPEICHER"))
-        btn_stick = self._add(layout, "🔌  Stick einrichten", self.stick_requested)
+        btn_stick = self._add(layout, "↯  Stick einrichten", self.stick_requested)
         btn_stick.setToolTip(
             "Ordner auf einem USB-Stick als Mediathek einrichten oder zuweisen"
         )
@@ -123,10 +123,10 @@ class Sidebar(QWidget):
         self._ai_widgets: list[QWidget] = [_section_label("KI-ANALYSE")]
         layout.addWidget(self._ai_widgets[0])
         self._ai_widgets.append(
-            self._add(layout, "📊  Analyse", self.analysis_requested)
+            self._add(layout, "▮  Analyse", self.analysis_requested)
         )
         self._btn_sync = self._add(
-            layout, "🔄  Ordner synchronisieren", self.sync_requested
+            layout, "⟳  Ordner synchronisieren", self.sync_requested
         )
         self._btn_sync.setToolTip(
             "Ordner jetzt nach neuen Dateien durchsuchen, z. B. vom Handy hochgeladene"
@@ -135,12 +135,12 @@ class Sidebar(QWidget):
         layout.addWidget(self._lbl_last_sync)
 
         layout.addWidget(_section_label("ZUFALL (LOKAL)"))
-        self._add_random(layout, "🎲  Normal", smart=False, global_pool=False)
-        self._add_random(layout, "⚖️  Smart", smart=True, global_pool=False)
+        self._add_random(layout, "⚄  Normal", smart=False, global_pool=False)
+        self._add_random(layout, "⚖  Smart", smart=True, global_pool=False)
         layout.addWidget(_section_label("ZUFALL (GLOBAL)"))
-        self._add_random(layout, "🌍  Alles", smart=False, global_pool=True)
-        self._add_random(layout, "⚖️🌍  Alles Smart", smart=True, global_pool=True)
-        self._add(layout, "📂  Aus Gruppen", self.group_random_requested)
+        self._add_random(layout, "◍  Alles", smart=False, global_pool=True)
+        self._add_random(layout, "⚖◍  Alles Smart", smart=True, global_pool=True)
+        self._add(layout, "▸  Aus Gruppen", self.group_random_requested)
 
         # Collapsed by default; the open/closed state is remembered.
         self._online_section = CollapsibleSection(
@@ -151,18 +151,18 @@ class Sidebar(QWidget):
         self._plugin_names: dict[str, str] = {}
         self._ai = False
         self.set_plugins([])
-        self._btn_downloads = _nav_button("⬇️  Downloads", checkable=True)
+        self._btn_downloads = _nav_button("⬇  Downloads", checkable=True)
         self._btn_downloads.clicked.connect(self.downloads_requested)
         self._btn_downloads.setVisible(False)
         layout.addWidget(self._btn_downloads)
 
         layout.addWidget(_section_label("EXTRAS"))
-        self._btn_wheel = _nav_button("🎡  Glücksrad", checkable=True)
+        self._btn_wheel = _nav_button("◎  Glücksrad", checkable=True)
         self._btn_wheel.clicked.connect(lambda _=False: self.wheel_requested.emit())
         layout.addWidget(self._btn_wheel)
 
         layout.addStretch()
-        self._add(layout, "⚙️  Config wechseln", self.config_requested)
+        self._add(layout, "⚙  Config wechseln", self.config_requested)
         self._btn_theme = self._add(layout, "", self.theme_requested)
 
         btn_new = button(
@@ -253,9 +253,7 @@ class Sidebar(QWidget):
         if btn is None:
             return
         btn.setEnabled(not loading)
-        btn.setText(
-            "⬇️  Lade Posts …" if loading else f"⬇️  {self._plugin_names[key]}"
-        )
+        btn.setText("⬇  Lade Posts …" if loading else f"⬇  {self._plugin_names[key]}")
 
     def set_downloads(self, open_jobs: int, has_jobs: bool) -> None:
         """Mirror the download queue on its button.
@@ -265,7 +263,7 @@ class Sidebar(QWidget):
             has_jobs: False hides the button entirely.
         """
         self._btn_downloads.setText(
-            f"⬇️  Downloads ({open_jobs})" if open_jobs else "⬇️  Downloads"
+            f"⬇  Downloads ({open_jobs})" if open_jobs else "⬇  Downloads"
         )
         self._btn_downloads.setVisible(has_jobs)
 

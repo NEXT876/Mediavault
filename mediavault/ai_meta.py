@@ -27,6 +27,7 @@ from mediavault.models import MediaItem
 logger = logging.getLogger(__name__)
 
 _PNG_SIGNATURE = b"\x89PNG\r\n\x1a\n"
+_MAX_TEXT_CHUNK = 4 * 1024 * 1024  # 4 MiB guard against oversized/zip-bomb chunks
 
 
 def _decode_text(raw: bytes) -> str:
@@ -41,8 +42,9 @@ def _read_text_chunks(path: str) -> dict[str, str]:
     """Return the tEXt/iTXt chunks of a PNG keyed by their keyword.
 
     Image data chunks are skipped with ``seek``, and reading stops at ``IEND``.
-    Compressed iTXt chunks are inflated; broken ones are ignored. When a keyword
-    appears twice, the first value wins. Non-PNG files give an empty dict.
+    Compressed iTXt chunks are inflated; broken or oversized ones are ignored.
+    When a keyword appears twice, the first value wins. Non-PNG files give an
+    empty dict.
 
     Raises:
         OSError: When the file cannot be read.
@@ -62,6 +64,10 @@ def _read_text_chunks(path: str) -> dict[str, str]:
                 # IDAT holds the image; skip it instead of reading the whole file.
                 f.seek(length + 4, os.SEEK_CUR)
                 continue
+            if length > _MAX_TEXT_CHUNK:
+                logger.warning("Skipping oversized PNG %s chunk (%d bytes)", kind, length)
+                f.seek(length + 4, os.SEEK_CUR)
+                continue
             data = f.read(length)
             f.read(4)  # shortcut: CRC skip, add check only if corrupt files matter
             if kind == b"tEXt":
@@ -77,8 +83,12 @@ def _read_text_chunks(path: str) -> dict[str, str]:
                 _, _, text = text.partition(b"\x00")  # translated keyword
                 if compressed:
                     try:
-                        text = zlib.decompress(text)
+                        decompressor = zlib.decompressobj()
+                        text = decompressor.decompress(text, _MAX_TEXT_CHUNK + 1)
                     except zlib.error:
+                        continue
+                    if len(text) > _MAX_TEXT_CHUNK or decompressor.unconsumed_tail:
+                        logger.warning("Skipping oversized compressed iTXt chunk")
                         continue
                 chunks.setdefault(_decode_text(key), _decode_text(text))
     return chunks

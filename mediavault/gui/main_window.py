@@ -40,9 +40,9 @@ from PyQt6.QtWidgets import (
     QWidget,
 )
 
-from mediavault import library, phone, video_convert, volumes
+from mediavault import cloud_sync, library, phone, video_convert, volumes
 from mediavault.ai_meta import extract_ai_metadata
-from mediavault.config import load_configs, locate, save_configs
+from mediavault.config import is_configs_corrupt, load_configs, locate, save_configs
 from mediavault.database import MediaDatabase
 from mediavault.extras.wheel import WheelPage
 from mediavault.extras.wheel.configs import load_wheel_configs
@@ -65,7 +65,7 @@ from mediavault.gui.stick_dialog import StickDialog
 from mediavault.gui.theme import ThemeManager
 from mediavault.gui.thumbnails import cache_path, thumbnail_file
 from mediavault.gui.widgets import button
-from mediavault.gui.worker import Worker, run_with_progress
+from mediavault.gui.worker import Worker, has_active_workers, run_with_progress
 from mediavault.importer import find_duplicate, import_paths
 from mediavault.library import ALL_GROUPS, SORT_MODES
 from mediavault.models import ImportResult, LibraryRoot, MediaItem, MediaType
@@ -76,10 +76,10 @@ logger = logging.getLogger(__name__)
 
 # Display labels live in the GUI; MediaType values are storage keys.
 PAGE_TITLES = {
-    MediaType.IMAGE: "🖼️ Bilder",
-    MediaType.VIDEO: "🎬 Videos",
-    DOWNLOADS: "⬇️ Downloads",
-    WHEEL: "🎡 Glücksrad",
+    MediaType.IMAGE: "▣ Bilder",
+    MediaType.VIDEO: "▶ Videos",
+    DOWNLOADS: "⬇ Downloads",
+    WHEEL: "◎ Glücksrad",
 }
 # Singular and plural for the "new entry" menu.
 TYPE_NAMES = {MediaType.IMAGE: ("Bild", "Bilder"), MediaType.VIDEO: ("Video", "Videos")}
@@ -112,6 +112,8 @@ class MainWindow(QMainWindow):
         # Keyed by db_path, so switching back reuses the object a background
         # download is writing to instead of overwriting its entries.
         self._databases: dict[str, MediaDatabase] = {}
+        self._scanning_dbs: set[MediaDatabase] = set()
+        self._cloud_plan: cloud_sync.Preview | None = None
         # Last resolved media location, used to notice a plugged or pulled volume.
         self._location = LibraryRoot()
 
@@ -132,7 +134,10 @@ class MainWindow(QMainWindow):
         )
         self.sidebar.set_theme(self.theme.name, self.theme.next_name)
 
+        corrupt_configs = is_configs_corrupt()
         self._load_config(load_configs()[1])
+        if corrupt_configs:
+            QTimer.singleShot(0, self._report_corrupt_configs)
         self._apply_config_ui()
         self.refresh_data()
 
@@ -427,6 +432,8 @@ class MainWindow(QMainWindow):
         and shows the page that has entries.
         """
         previous = self.db
+        if db_path != self.config.db_path:
+            self._sync_phone(self._locate())
         self._load_config(db_path)
         if self.db is not previous:
             # Posts fetched for the old library must not land in the new one.
@@ -477,6 +484,45 @@ class MainWindow(QMainWindow):
         QMessageBox.warning(self, "Mediathek nicht geladen", "\n\n".join(lines))
         database.load_error = ""
 
+    def _report_corrupt_configs(self) -> None:
+        """Warn once when configs.json could not be read at startup."""
+        QMessageBox.warning(
+            self,
+            "Konfiguration beschädigt",
+            "Die Konfigurationsdatei konnte nicht gelesen werden und wurde "
+            "auf die Standard-Mediathek zurückgesetzt.\n\n"
+            "Vor dem Überschreiben wird automatisch eine Sicherungskopie "
+            "(configs.json.corrupt.*) angelegt.",
+        )
+
+    def _save_db(self) -> bool:
+        """Persist the active database; warn and return False on OS errors."""
+        try:
+            self.db.save()
+        except OSError as exc:
+            logger.warning(
+                "Could not save database %s", self.db.filepath, exc_info=True
+            )
+            QMessageBox.warning(
+                self,
+                "Speichern fehlgeschlagen",
+                f"Die Mediathek konnte nicht gespeichert werden:\n{exc}",
+            )
+            return False
+        return True
+
+    def _require_writable(self) -> bool:
+        """Warn and return False when the active database is read-only."""
+        if getattr(self.db, "read_only", False):
+            QMessageBox.warning(
+                self,
+                "Mediathek schreibgeschützt",
+                "Die Mediathek ist schreibgeschützt, weil die Datenbankdatei "
+                "nicht gelesen werden konnte. Änderungen sind gesperrt.",
+            )
+            return False
+        return True
+
     def _locate(self) -> LibraryRoot:
         """Resolve where the active config's media lives right now."""
         return locate(self.config)
@@ -494,10 +540,10 @@ class MainWindow(QMainWindow):
 
         suffix = " · KI" if self.config.is_ai else ""
         if self.config.volume_uuid and not location.available:
-            suffix += " · 🔌 Stick nicht verbunden"
+            suffix += " · ↯ Stick nicht verbunden"
         self.setWindowTitle(f"MediaVault – {self.config.name}{suffix}")
         self.sidebar.set_stick_status(
-            f"🔌 {self.config.volume_label or 'Stick'} · "
+            f"↯ {self.config.volume_label or 'Stick'} · "
             f"{'verbunden' if location.available else 'nicht verbunden'}"
             if self.config.volume_uuid
             else "Kein Stick zugeordnet"
@@ -530,6 +576,73 @@ class MainWindow(QMainWindow):
         configs run the same scan as at start (e.g. for files uploaded from
         the phone) and report how many files were added.
         """
+        if not self._require_writable():
+            return
+        remote, folder = self.config.cloud_sync, self._locate().folder
+        if remote and folder:
+            run_with_progress(
+                self,
+                "Prüfe Änderungen in der Cloud …",
+                cloud_sync.preview,
+                lambda worker: self._confirm_cloud_sync(worker, remote, folder),
+                remote=remote,
+                folder=folder,
+            )
+        else:
+            self._scan_folder()
+
+    def _confirm_cloud_sync(self, worker: Worker, remote: str, folder: str) -> None:
+        """Show what the cloud sync would change and run it after confirmation."""
+        title = "Ordner synchronisieren"
+        if worker.error is not None:
+            QMessageBox.warning(
+                self, title, f"Cloud-Abgleich fehlgeschlagen:\n{worker.error}"
+            )
+            return
+        plan: cloud_sync.Preview = worker.result
+        if plan.empty:
+            self._scan_folder()
+            return
+        box = QMessageBox(self)
+        box.setWindowTitle(title)
+        box.setText(
+            f"Cloud-Abgleich: {plan.copies} übertragen, {plan.deletes} löschen. Fortfahren?"
+        )
+        shown = plan.names[:30]
+        more = len(plan.names) - len(shown)
+        box.setDetailedText(
+            "\n".join(shown) + (f"\n… und {more} weitere" if more else "")
+        )
+        box.setStandardButtons(
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.Cancel
+        )
+        box.setDefaultButton(QMessageBox.StandardButton.Cancel)
+        if box.exec() != QMessageBox.StandardButton.Yes:
+            return
+        self._cloud_plan = plan
+        run_with_progress(
+            self,
+            "Gleiche Ordner mit der Cloud ab …",
+            cloud_sync.bisync,
+            self._after_cloud_sync,
+            report=True,
+            remote=remote,
+            folder=folder,
+        )
+
+    def _after_cloud_sync(self, worker: Worker) -> None:
+        """Scan the folder once the cloud sync is through; report a failure."""
+        if worker.error is not None:
+            QMessageBox.warning(
+                self,
+                "Ordner synchronisieren",
+                f"Cloud-Abgleich fehlgeschlagen:\n{worker.error}",
+            )
+            return
+        self._scan_folder()
+
+    def _scan_folder(self) -> None:
+        """Index new files of the folder, the second half of the folder sync."""
         if self.config.is_ai:
             self.folder_sync.start(self.db, self.config.mode, self._locate())
         elif not self._locate().available:
@@ -556,6 +669,12 @@ class MainWindow(QMainWindow):
             report: Show a summary afterwards and record the sync time, for the
                 sync button.
         """
+        scanning = getattr(self, "_scanning_dbs", None)
+        if scanning is None:
+            scanning = set()
+            self._scanning_dbs = scanning
+        if self.db in scanning:
+            return
         location = self._locate()
         if not location.available:
             self._sync_phone(location)
@@ -574,12 +693,17 @@ class MainWindow(QMainWindow):
             )
             return result
 
-        run_with_progress(
-            self,
-            "Durchsuche Ordner nach neuen Dateien …",
-            work,
-            lambda worker: self._on_auto_scanned(worker, db, location, report),
-        )
+        scanning.add(db)
+        try:
+            run_with_progress(
+                self,
+                "Durchsuche Ordner nach neuen Dateien …",
+                work,
+                lambda worker: self._on_auto_scanned(worker, db, location, report),
+            )
+        except Exception:
+            scanning.discard(db)
+            raise
 
     def _on_auto_scanned(
         self,
@@ -589,6 +713,9 @@ class MainWindow(QMainWindow):
         report: bool = False,
     ) -> None:
         """Sync the phone and refresh the grid once the background scan is done."""
+        scanning = getattr(self, "_scanning_dbs", None)
+        if scanning is not None:
+            scanning.discard(db)
         if worker.error is not None:
             logger.warning("Folder scan failed", exc_info=worker.error)
         if db is not self.db:
@@ -603,10 +730,16 @@ class MainWindow(QMainWindow):
             return
         self._on_folder_synced(False)
         result = worker.result
+        plan, self._cloud_plan = getattr(self, "_cloud_plan", None), None
+        cloud = (
+            f"Cloud: {plan.copies} übertragen, {plan.deletes} gelöscht\n"
+            if plan
+            else ""
+        )
         QMessageBox.information(
             self,
             title,
-            f"{result.added} neu, {result.removed} entfernt (Datei gelöscht), "
+            f"{cloud}{result.added} neu, {result.removed} entfernt (Datei gelöscht), "
             f"{result.cleaned} doppelte Dateien gelöscht",
         )
 
@@ -617,7 +750,9 @@ class MainWindow(QMainWindow):
             phone.export_thumbs(
                 self.db,
                 location,
-                lambda e: p if (p := cache_path(e, scope)) and os.path.isfile(p) else "",
+                lambda e: (
+                    p if (p := cache_path(e, scope)) and os.path.isfile(p) else ""
+                ),
             )
         phone.sync(self.db, location, self.theme.name, load_wheel_configs())
 
@@ -626,7 +761,15 @@ class MainWindow(QMainWindow):
         self.config.folder_last_sync = (
             datetime.now().astimezone().strftime("%d.%m.%Y %H:%M")
         )
-        save_configs(self.configs, self.config.db_path)
+        try:
+            save_configs(self.configs, self.config.db_path)
+        except OSError as exc:
+            logger.warning("Could not save sync timestamp", exc_info=True)
+            QMessageBox.warning(
+                self,
+                "Speichern fehlgeschlagen",
+                f"Die Konfiguration konnte nicht gespeichert werden:\n{exc}",
+            )
         self.sidebar.set_last_sync(self.config.folder_last_sync)
         if added:
             self.refresh_data()
@@ -637,13 +780,24 @@ class MainWindow(QMainWindow):
         When the active config was moved onto a stick, its stored paths are made
         relative to the stick first.
         """
-        self.db.save()
+        if not self._save_db():
+            return
         dlg = StickDialog(self, self.configs, self.config)
         if dlg.exec() and dlg.target_db_path:
             if dlg.migrate_root:
                 database = self._databases.get(dlg.target_db_path)
                 if database is not None:
-                    database.relativize(dlg.migrate_root)
+                    try:
+                        database.relativize(dlg.migrate_root)
+                    except OSError as exc:
+                        logger.warning(
+                            "Could not save relativized paths", exc_info=True
+                        )
+                        QMessageBox.warning(
+                            self,
+                            "Speichern fehlgeschlagen",
+                            f"Die Stick-Pfade konnten nicht gespeichert werden:\n{exc}",
+                        )
             self._activate_config(dlg.target_db_path)
 
     def _switch_config(self) -> None:
@@ -652,7 +806,8 @@ class MainWindow(QMainWindow):
         When configs were edited or deleted, the current config is reloaded even
         if the dialog was cancelled.
         """
-        self.db.save()
+        if not self._save_db():
+            return
         dlg = ConfigDialog(self, self.configs, self.config.db_path)
         accepted = dlg.exec()
         if dlg.changed and not (accepted and dlg.selected_config is not None):
@@ -673,6 +828,8 @@ class MainWindow(QMainWindow):
     # --- Import plugins ---
     def _start_plugin_import(self, key: str) -> None:
         """Start a plugin import into the active library, if its stick is connected."""
+        if not self._require_writable():
+            return
         plugin = self.plugins.get(key)
         if plugin is not None and self._library_ready():
             self.plugin_import.start(
@@ -692,15 +849,21 @@ class MainWindow(QMainWindow):
     def closeEvent(self, event: QCloseEvent) -> None:
         """Keep the window open while background work could lose data.
 
-        Refuses to close during a download or post fetch, and when the preview
-        worker does not finish within 3 s (a broken video can block OpenCV).
+        Refuses to close during a download, post fetch, scan or conversion, and
+        when the preview worker does not finish within 3 s (a broken video can
+        block OpenCV).
         """
-        if self.downloads_page.is_busy or self.plugin_import.is_busy:
+        if (
+            self.downloads_page.is_busy
+            or self.plugin_import.is_busy
+            or has_active_workers(self)
+        ):
             QMessageBox.information(
                 self,
-                "Download läuft",
-                "Ein Download oder das Laden von Posts läuft noch. Bitte warte, "
-                "bis er fertig ist, damit keine Datei halb geschrieben wird.",
+                "Vorgang läuft",
+                "Ein Hintergrundvorgang (Download, Scan oder Umwandlung) läuft "
+                "noch. Bitte warte, bis er fertig ist, damit keine Datei halb "
+                "geschrieben wird.",
             )
             event.ignore()
             return
@@ -778,11 +941,13 @@ class MainWindow(QMainWindow):
 
     def _open_edit(self, entry: MediaItem) -> None:
         """Open the edit dialog; on save, persist, drop the old preview and refresh."""
+        if not self._require_writable():
+            return
         dlg = EditDialog(
             self, self.db, entry.entry_type, entry, root=self._locate().volume
         )
         if dlg.exec():
-            self.db.save()
+            self._save_db()
             self.grid.forget([entry])
             self.refresh_data()
 
@@ -792,6 +957,8 @@ class MainWindow(QMainWindow):
         Offers single and batch creation per media type; AI configs only offer
         images.
         """
+        if not self._require_writable():
+            return
         types = (MediaType.IMAGE,) if self.config.is_ai else tuple(MediaType)
         options: dict[str, Callable[[], None]] = {}
         for media_type in types:
@@ -830,6 +997,8 @@ class MainWindow(QMainWindow):
         copied once every check passed, and the copy is removed again if the user
         cancels the edit dialog.
         """
+        if not self._require_writable():
+            return
         path, _ = file_dialogs.pick_file(
             self, "Datei auswählen", library.file_filter(media_type)
         )
@@ -880,21 +1049,32 @@ class MainWindow(QMainWindow):
         New entries get the group selected in the filter and are copied into the
         config folder. A summary is shown when files were skipped.
         """
+        if not self._require_writable():
+            return
         paths, _ = file_dialogs.pick_files(
             self, "Importieren", library.file_filter(media_type)
         )
         if not paths or not self._library_ready():
             return
         group = self.combo_group.currentText()
-        result = import_paths(
-            self.db,
-            paths,
-            type_str=media_type,
-            group="" if group == ALL_GROUPS else group,
-            mode=self.config.mode,
-            root=self._locate().volume,
-            transfer=self._copy_into_library,
-        )
+        try:
+            result = import_paths(
+                self.db,
+                paths,
+                type_str=media_type,
+                group="" if group == ALL_GROUPS else group,
+                mode=self.config.mode,
+                root=self._locate().volume,
+                transfer=self._copy_into_library,
+            )
+        except OSError as exc:
+            logger.warning("Batch import could not save database", exc_info=True)
+            QMessageBox.warning(
+                self,
+                "Speichern fehlgeschlagen",
+                f"Der Import konnte nicht gespeichert werden:\n{exc}",
+            )
+            return
         if result.added:
             self.refresh_data()
         if result.duplicates or result.skipped_no_ai or result.failed:
@@ -914,6 +1094,8 @@ class MainWindow(QMainWindow):
         them in the cloud and on the phone). An entry whose file cannot be
         trashed stays, or the next scan would import the file again.
         """
+        if not self._require_writable():
+            return
         doomed = set(self.grid.selected)
         box = QMessageBox(self)
         box.setWindowTitle("Löschen")
@@ -951,7 +1133,17 @@ class MainWindow(QMainWindow):
         elif box.clickedButton() is not btn_entries:
             return
         self.grid.forget(doomed)
-        self.db.delete_multiple(doomed)
+        try:
+            self.db.delete_multiple(doomed)
+        except OSError as exc:
+            logger.warning("Could not delete entries from database", exc_info=True)
+            QMessageBox.warning(
+                self,
+                "Speichern fehlgeschlagen",
+                f"Die Einträge konnten nicht gespeichert werden:\n{exc}",
+            )
+            self.refresh_data()
+            return
         self.recent_picks = [
             entry for entry in self.recent_picks if entry not in doomed
         ]
@@ -959,17 +1151,25 @@ class MainWindow(QMainWindow):
 
     def _batch_score(self) -> None:
         """Set the score of all selected entries to a value the user enters."""
+        if not self._require_writable():
+            return
         score, ok = QInputDialog.getInt(
             self, "Score", "Neuer Score (1-100):", 50, 1, 100
         )
         if ok:
+            old = [(entry, entry.score) for entry in self.grid.selected]
             for entry in self.grid.selected:
                 entry.score = score
-            self.db.save()
+            if not self._save_db():
+                for entry, prev in old:
+                    entry.score = prev
+                return
             self._finish_batch()
 
     def _batch_group(self) -> None:
         """Assign an existing or newly typed group to all selected entries."""
+        if not self._require_writable():
+            return
         group, ok = QInputDialog.getItem(
             self,
             "Gruppe",
@@ -979,14 +1179,18 @@ class MainWindow(QMainWindow):
             True,
         )
         if ok:
+            old = [(entry, entry.group) for entry in self.grid.selected]
             for entry in self.grid.selected:
                 entry.group = group.strip()
-            self.db.save()
+            if not self._save_db():
+                for entry, prev in old:
+                    entry.group = prev
+                return
             self._finish_batch()
 
     def _batch_convert_mov(self) -> None:
         """Convert selected .mov videos to fast-start .mp4, keeping all metadata."""
-        if not self._library_ready():
+        if not self._require_writable() or not self._library_ready():
             return
         ffmpeg = video_convert.find_ffmpeg()
         if not ffmpeg:

@@ -163,12 +163,19 @@ def convert_entries(
             result.skipped += 1
             continue
         dst = unique_mp4_path(src)
+        old_link, old_hash = entry.video_link, entry.content_hash
         try:
             convert_mov_to_mp4(src, dst, reencode=reencode, ffmpeg=exe)
-            entry.set_file(volumes.stored_path(dst, location.volume))
-            entry.content_hash = content_hash(dst)
-            db.save()
+            new_link = volumes.stored_path(dst, location.volume)
+            new_hash = content_hash(dst)
+            with db.transaction():
+                entry.set_file(new_link)
+                entry.content_hash = new_hash
+                db.save()
         except Exception:
+            with db.transaction():
+                entry.set_file(old_link)
+                entry.content_hash = old_hash
             logger.warning("Could not convert %s to mp4", src, exc_info=True)
             with suppress(OSError):
                 if os.path.exists(dst):

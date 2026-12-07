@@ -187,3 +187,40 @@ def test_convert_entries_stores_stick_relative_path(tmp_path, monkeypatch):
     res = video_convert.convert_entries(db, [entry], loc, ffmpeg="ffmpeg")
     assert res.converted == 1
     assert entry.video_link == "media/clip.mp4"
+
+
+def test_convert_entries_rolls_back_entry_when_db_save_fails(tmp_path, monkeypatch):
+    folder = tmp_path / "lib"
+    folder.mkdir()
+    src = folder / "clip.mov"
+    src.write_bytes(b"orig-mov")
+    old_hash = content_hash(str(src))
+    entry = MediaItem(
+        "Clip",
+        entry_type=MediaType.VIDEO,
+        video_link=str(src),
+        content_hash=old_hash,
+    )
+    db = MediaDatabase(str(tmp_path / "db.json"))
+    db.entries = [entry]
+    loc = LibraryRoot(folder=str(folder))
+
+    monkeypatch.setattr(
+        video_convert,
+        "convert_mov_to_mp4",
+        lambda s, d, **kw: open(d, "wb").write(b"new-mp4"),
+    )
+
+    def fail_save():
+        raise OSError("disk full")
+
+    monkeypatch.setattr(db, "save", fail_save)
+
+    res = video_convert.convert_entries(db, [entry], loc, ffmpeg="ffmpeg")
+
+    assert res.converted == 0
+    assert res.failed == 1
+    assert res.old_files == []
+    assert entry.video_link == str(src)
+    assert entry.content_hash == old_hash
+    assert not (folder / "clip.mp4").exists()

@@ -44,10 +44,13 @@ class _Box:
 
 class _Window:
     _batch_delete = MainWindow._batch_delete
+    _require_writable = MainWindow._require_writable
 
-    def __init__(self, entries, folder, ready=True):
+    def __init__(self, entries, folder, ready=True, read_only=False):
         self.grid = SimpleNamespace(selected=list(entries), forget=self._forget)
-        self.db = SimpleNamespace(delete_multiple=self._delete)
+        self.db = SimpleNamespace(
+            delete_multiple=self._delete, read_only=read_only
+        )
         self.recent_picks = list(entries)
         self.location = LibraryRoot(folder=folder)
         self.ready = ready
@@ -132,3 +135,15 @@ def test_cancel_or_unplugged_stick_deletes_nothing(tmp_path, box, trashed, choic
 
     assert window.deleted == set()
     assert trashed == []
+
+
+def test_read_only_db_blocks_batch_delete(tmp_path, box, trashed):
+    entry = _entry(tmp_path, "a.png")
+    window = _Window([entry], str(tmp_path), read_only=True)
+    box.choice = "Dateien löschen"
+
+    window._batch_delete()
+
+    assert window.deleted == set()
+    assert trashed == []
+    assert len(box.warnings) == 1

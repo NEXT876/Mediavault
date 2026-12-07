@@ -14,9 +14,14 @@ depends on whether the stick is plugged in.
 
 import json
 import logging
+import logging.handlers
 import os
 import re
+import shutil
+import sys
+import time
 from collections.abc import Iterable, Mapping
+from contextlib import suppress
 from dataclasses import asdict, fields
 from typing import Any
 
@@ -29,6 +34,7 @@ logger = logging.getLogger(__name__)
 APP_DIR = os.path.join(os.path.expanduser("~"), ".mediavault")
 DEFAULT_DB_PATH = os.path.join(APP_DIR, "media_data.json")
 CONFIGS_PATH = os.path.join(APP_DIR, "configs.json")
+LOG_PATH = os.path.join(APP_DIR, "mediavault.log")
 
 
 def config_from_dict(data: Mapping[str, Any]) -> VaultConfig:
@@ -51,6 +57,7 @@ def config_from_dict(data: Mapping[str, Any]) -> VaultConfig:
         db_path=str(data.get("db_path") or DEFAULT_DB_PATH),
         folder=str(data.get("folder") or ""),
         folder_last_sync=str(data.get("folder_last_sync") or ""),
+        cloud_sync=str(data.get("cloud_sync") or ""),
         volume_uuid=str(data.get("volume_uuid") or ""),
         volume_label=str(data.get("volume_label") or ""),
         folder_rel=str(data.get("folder_rel") or ""),
@@ -104,6 +111,23 @@ def _default_config() -> VaultConfig:
     return VaultConfig("Meine Mediathek", MODE_NORMAL, DEFAULT_DB_PATH)
 
 
+def is_configs_corrupt(path: str = CONFIGS_PATH) -> bool:
+    """Return True when ``path`` exists but cannot be parsed as a configs file."""
+    if not os.path.exists(path):
+        return False
+    try:
+        with open(path, encoding="utf-8") as f:
+            data = json.load(f)
+    except (OSError, ValueError):
+        return True
+    if not isinstance(data, dict):
+        return True
+    items = data.get("configs")
+    return not isinstance(items, list) or not all(
+        isinstance(item, dict) for item in items
+    )
+
+
 def load_configs(path: str = CONFIGS_PATH) -> tuple[list[VaultConfig], str]:
     """Load all configs and the database path of the last used one.
 
@@ -126,12 +150,14 @@ def load_configs(path: str = CONFIGS_PATH) -> tuple[list[VaultConfig], str]:
         except (OSError, ValueError):
             logger.warning("Could not read configs: %s", path)
 
-    items = data.get("configs", []) if isinstance(data, dict) else []
-    if not isinstance(items, list) or not all(
-        isinstance(item, dict) for item in items
-    ):
+    raw_items = data.get("configs", []) if isinstance(data, dict) else []
+    if not isinstance(raw_items, list):
         logger.warning("Configs have an unexpected format: %s", path)
-        items = []
+        items: list[dict[str, Any]] = []
+    else:
+        items = [item for item in raw_items if isinstance(item, dict)]
+        if len(items) < len(raw_items):
+            logger.warning("Skipped malformed config entries in: %s", path)
     configs = [config_from_dict(item) for item in items]
     if not configs:
         config = _default_config()
@@ -149,7 +175,8 @@ def save_configs(
 
     Writes to a temporary file created with ``0600`` permissions and replaces
     the target in one step, so a crash never leaves a half-written file and the
-    API credentials stay private to the user.
+    API credentials stay private to the user. A corrupt existing file is backed
+    up to ``<path>.corrupt.<timestamp>`` before being replaced.
 
     Args:
         configs: All configs to store.
@@ -157,9 +184,20 @@ def save_configs(
         path: Location of ``configs.json``.
 
     Raises:
-        OSError: When the file cannot be written.
+        OSError: When the file or backup cannot be written.
     """
     os.makedirs(os.path.dirname(os.path.abspath(path)), exist_ok=True)
+    if os.path.exists(path) and is_configs_corrupt(path):
+        backup = f"{path}.corrupt.{int(time.time())}"
+        try:
+            shutil.copy(path, backup)
+        except OSError:
+            logger.error("Backup of corrupt configs failed: %s", path)
+            raise
+        if os.name == "posix":
+            with suppress(OSError):
+                os.chmod(backup, 0o600)
+        logger.warning("Backed up corrupt configs to %s", backup)
     data = {"last": last, "configs": [_stored(config) for config in configs]}
     # The file holds API credentials: keep it private to the user.
     write_json_atomic(path, data, private=True)
@@ -258,9 +296,27 @@ def locate(config: VaultConfig) -> LibraryRoot:
     return LibraryRoot(volume=root, folder=volumes.folder_path(root, config.folder_rel))
 
 
-def setup_logging() -> None:
-    """Configure root logging at INFO level with timestamps and logger names."""
+def _build_log_handlers(log_path: str = LOG_PATH) -> list[logging.Handler]:
+    """Return stream (when stderr exists) and rotating file log handlers."""
+    handlers: list[logging.Handler] = []
+    if sys.stderr is not None:
+        handlers.append(logging.StreamHandler())
+    try:
+        os.makedirs(os.path.dirname(os.path.abspath(log_path)), exist_ok=True)
+        handlers.append(
+            logging.handlers.RotatingFileHandler(
+                log_path, maxBytes=1_000_000, backupCount=3, encoding="utf-8"
+            )
+        )
+    except OSError:
+        pass
+    return handlers
+
+
+def setup_logging(log_path: str = LOG_PATH) -> None:
+    """Configure root logging at INFO level with timestamps and file output."""
     logging.basicConfig(
         level=logging.INFO,
         format="%(asctime)s [%(levelname)s] %(name)s: %(message)s",
+        handlers=_build_log_handlers(log_path),
     )

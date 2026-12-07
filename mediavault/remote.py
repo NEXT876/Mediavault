@@ -24,6 +24,7 @@ from mediavault.scanner import is_video
 
 USER_AGENT = "MediaVault/1.0"
 _CHUNK = 1024 * 1024
+_MAX_PREVIEW_BYTES = 10 * 1024 * 1024
 _NET_ERRORS = (OSError, ValueError, http.client.HTTPException)
 _SAFE_ID = re.compile(r"[A-Za-z0-9_-]{1,64}")
 
@@ -100,12 +101,13 @@ def download_post(
 def fetch_preview(
     url: str, *, opener: Callable[..., Any] = urllib.request.urlopen
 ) -> bytes | None:
-    """Return thumbnail bytes, or None for non-HTTP URLs and network errors."""
+    """Return thumbnail bytes, or None for non-HTTP, oversized, or failing URLs."""
     if not _is_http(url):
         return None
     try:
         with opener(_request(url), timeout=30) as response:
-            return response.read()
+            data = response.read(_MAX_PREVIEW_BYTES + 1)
+            return None if len(data) > _MAX_PREVIEW_BYTES else data
     except _NET_ERRORS:
         return None
 
