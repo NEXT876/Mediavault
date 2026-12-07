@@ -192,8 +192,8 @@
     #wedit { order:-1; }
   }
 
-  html.viewing, html.viewing body { overflow:hidden; overscroll-behavior:none; touch-action:none; }
-  #viewer { position:fixed; inset:0; width:100%; height:100vh; height:100dvh; overflow:hidden; overscroll-behavior:none; touch-action:none;
+  html.viewing, html.viewing body { overflow:hidden; overscroll-behavior:none; touch-action:pinch-zoom; }
+  #viewer { position:fixed; inset:0; width:100%; height:100vh; height:100dvh; overflow:hidden; overscroll-behavior:none; touch-action:pinch-zoom;
     padding-bottom:env(safe-area-inset-bottom); background:#000; z-index:10; display:flex; align-items:center; justify-content:center; }
   #vmedia { width:100%; height:100%; display:flex; align-items:center; justify-content:center; }
   #viewer img, #viewer video { width:100%; height:100%; object-fit:contain; display:block; }
