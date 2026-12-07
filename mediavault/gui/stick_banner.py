@@ -61,7 +61,7 @@ class StickBanner(QWidget):
             return
         self._offered = info.uuid
         self._label.setText(
-            f"🔌 Stick „{info.label or root}“ erkannt ({root}) – noch keiner "
+            f"↯ Stick „{info.label or root}“ erkannt ({root}) – noch keiner "
             "Config zugeordnet."
         )
         self.show()
