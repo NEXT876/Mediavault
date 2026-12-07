@@ -273,3 +273,133 @@ export function isBlankFrame(rgba) {
   }
   return lit / sampled < 0.02
 }
+
+export const SWIPE_MIN_PX = 50
+export const TAP_MAX_PX = 10
+export const PINCH_COOLDOWN_MS = 300
+
+const ZOOM_EPS = 0.01
+const normScale = s => (Number.isFinite(s) && s > 0 ? s : 1)
+const isZoomed = s => Math.abs(s - 1) > ZOOM_EPS
+const eventScaled = e => typeof e?.scale === 'number' && Number.isFinite(e.scale) && Math.abs(e.scale - 1) > ZOOM_EPS
+
+// Recognizes single-finger viewer taps/swipes while ignoring multi-touch pinches, zoomed pans,
+// Safari gesture* sequences, and post-pinch single-finger drift within the cooldown window.
+export function createViewerGestures({
+  swipeMin = SWIPE_MIN_PX,
+  tapMax = TAP_MAX_PX,
+  pinchCooldownMs = PINCH_COOLDOWN_MS,
+} = {}) {
+  let start = null
+  let multi = false
+  let gesturing = false
+  let lastPinchAt = -Infinity
+  let lastScale = 1
+
+  const markPinch = now => {
+    start = null
+    multi = true
+    lastPinchAt = now
+  }
+
+  return {
+    onTouchStart(e, { onFoot = false, onButton = false, scale = 1, now = Date.now() } = {}) {
+      const curScale = normScale(scale)
+      lastScale = curScale
+      const touches = e?.touches ?? []
+      const changed = e?.changedTouches ?? []
+      if (gesturing || touches.length !== 1 || changed.length !== 1 || eventScaled(e)) {
+        markPinch(now)
+        return
+      }
+      multi = false
+      const t = changed[0]
+      start = { id: t.identifier, x: t.clientX, y: t.clientY, onFoot, onButton, scale: curScale }
+    },
+    onTouchMove(e, { scale = 1, now = Date.now() } = {}) {
+      const curScale = normScale(scale)
+      const touches = e?.touches ?? []
+      if (
+        touches.length > 1 ||
+        gesturing ||
+        eventScaled(e) ||
+        (start && Math.abs(curScale - start.scale) > ZOOM_EPS) ||
+        curScale < 1 - ZOOM_EPS
+      ) {
+        markPinch(now)
+      }
+      lastScale = curScale
+    },
+    onTouchEnd(e, { onFoot = false, onButton = false, scale = 1, now = Date.now() } = {}) {
+      const curScale = normScale(scale)
+      const touches = e?.touches ?? []
+      const changed = e?.changedTouches ?? []
+      const prev = start
+      const wasBlocked = multi || gesturing || eventScaled(e)
+      if (wasBlocked || touches.length > 0 || changed.length !== 1) {
+        start = null
+        multi = touches.length > 0
+        lastPinchAt = now
+        lastScale = curScale
+        return null
+      }
+      start = null
+      multi = false
+      lastScale = curScale
+      if (!prev) return null
+      const t = Array.from(changed).find(c => c.identifier === prev.id)
+      if (!t) return null
+      const dx = t.clientX - prev.x
+      const dy = t.clientY - prev.y
+      if (onFoot || prev.onFoot) return { type: 'keep-chrome' }
+      const scaleChanged = Math.abs(curScale - prev.scale) > ZOOM_EPS
+      const zoomed = isZoomed(prev.scale) || isZoomed(curScale) || scaleChanged
+      if (scaleChanged) lastPinchAt = now
+      if (
+        !zoomed &&
+        !prev.onButton &&
+        (now - lastPinchAt) >= pinchCooldownMs &&
+        Math.abs(dx) >= swipeMin &&
+        Math.abs(dx) > Math.abs(dy)
+      ) {
+        return { type: 'swipe', dir: dx < 0 ? 1 : -1 }
+      }
+      if (!onButton && !prev.onButton && Math.hypot(dx, dy) <= tapMax) {
+        return { type: 'toggle-chrome' }
+      }
+      return null
+    },
+    onTouchCancel(e, { now = Date.now() } = {}) {
+      const touches = e?.touches ?? []
+      if (multi || gesturing || touches.length > 0) lastPinchAt = now
+      start = null
+      multi = touches.length > 0
+    },
+    onGestureStart({ now = Date.now() } = {}) {
+      gesturing = true
+      markPinch(now)
+    },
+    onGestureChange({ now = Date.now() } = {}) {
+      gesturing = true
+      markPinch(now)
+    },
+    onGestureEnd({ now = Date.now() } = {}) {
+      gesturing = false
+      start = null
+      lastPinchAt = now
+    },
+    onViewportScale(scale, now = Date.now()) {
+      const curScale = normScale(scale)
+      if (Math.abs(curScale - lastScale) > ZOOM_EPS || isZoomed(curScale)) markPinch(now)
+      lastScale = curScale
+    },
+    reset(scale = 1) {
+      start = null
+      multi = false
+      gesturing = false
+      lastPinchAt = -Infinity
+      lastScale = normScale(scale)
+    },
+  }
+}
+
