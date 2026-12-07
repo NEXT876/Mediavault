@@ -57,6 +57,7 @@ def config_from_dict(data: Mapping[str, Any]) -> VaultConfig:
         db_path=str(data.get("db_path") or DEFAULT_DB_PATH),
         folder=str(data.get("folder") or ""),
         folder_last_sync=str(data.get("folder_last_sync") or ""),
+        cloud_sync=str(data.get("cloud_sync") or ""),
         volume_uuid=str(data.get("volume_uuid") or ""),
         volume_label=str(data.get("volume_label") or ""),
         folder_rel=str(data.get("folder_rel") or ""),

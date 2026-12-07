@@ -40,7 +40,7 @@ from PyQt6.QtWidgets import (
     QWidget,
 )
 
-from mediavault import library, phone, video_convert, volumes
+from mediavault import cloud_sync, library, phone, video_convert, volumes
 from mediavault.ai_meta import extract_ai_metadata
 from mediavault.config import is_configs_corrupt, load_configs, locate, save_configs
 from mediavault.database import MediaDatabase
@@ -577,6 +577,70 @@ class MainWindow(QMainWindow):
         """
         if not self._require_writable():
             return
+        remote, folder = self.config.cloud_sync, self._locate().folder
+        if remote and folder:
+            run_with_progress(
+                self,
+                "Prüfe Änderungen in der Cloud …",
+                cloud_sync.preview,
+                lambda worker: self._confirm_cloud_sync(worker, remote, folder),
+                remote=remote,
+                folder=folder,
+            )
+        else:
+            self._scan_folder()
+
+    def _confirm_cloud_sync(self, worker: Worker, remote: str, folder: str) -> None:
+        """Show what the cloud sync would change and run it after confirmation."""
+        title = "Ordner synchronisieren"
+        if worker.error is not None:
+            QMessageBox.warning(
+                self, title, f"Cloud-Abgleich fehlgeschlagen:\n{worker.error}"
+            )
+            return
+        plan: cloud_sync.Preview = worker.result
+        if plan.empty:
+            self._scan_folder()
+            return
+        box = QMessageBox(self)
+        box.setWindowTitle(title)
+        box.setText(
+            f"Cloud-Abgleich: {plan.copies} übertragen, {plan.deletes} löschen. Fortfahren?"
+        )
+        shown = plan.names[:30]
+        more = len(plan.names) - len(shown)
+        box.setDetailedText(
+            "\n".join(shown) + (f"\n… und {more} weitere" if more else "")
+        )
+        box.setStandardButtons(
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.Cancel
+        )
+        box.setDefaultButton(QMessageBox.StandardButton.Cancel)
+        if box.exec() != QMessageBox.StandardButton.Yes:
+            return
+        run_with_progress(
+            self,
+            "Gleiche Ordner mit der Cloud ab …",
+            cloud_sync.bisync,
+            self._after_cloud_sync,
+            report=True,
+            remote=remote,
+            folder=folder,
+        )
+
+    def _after_cloud_sync(self, worker: Worker) -> None:
+        """Scan the folder once the cloud sync is through; report a failure."""
+        if worker.error is not None:
+            QMessageBox.warning(
+                self,
+                "Ordner synchronisieren",
+                f"Cloud-Abgleich fehlgeschlagen:\n{worker.error}",
+            )
+            return
+        self._scan_folder()
+
+    def _scan_folder(self) -> None:
+        """Index new files of the folder, the second half of the folder sync."""
         if self.config.is_ai:
             self.folder_sync.start(self.db, self.config.mode, self._locate())
         elif not self._locate().available:
