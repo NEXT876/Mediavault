@@ -147,11 +147,11 @@ class StickDialog(QDialog):
                 owners = (c.name for c in self.configs if c.volume_uuid == info.uuid)
                 owner = next(owners, "")
                 state = f"Config \u201e{owner}\u201c" if owner else "noch nicht zugeordnet"
-                text = f"🔌 {info.label or root} · {root} · {state}"
+                text = f"↯ {info.label or root} · {root} · {state}"
                 if self.config.volume_uuid and info.uuid == self.config.volume_uuid:
                     preselect = index
             else:
-                text = f"💾 {root} · kein Stick"
+                text = f"▪ {root} · kein Stick"
             item = QListWidgetItem(text)
             item.setData(Qt.ItemDataRole.UserRole, root)
             self.list_volumes.addItem(item)

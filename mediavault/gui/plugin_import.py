@@ -128,7 +128,7 @@ class PluginImport(QObject):
     def _set_loading(self, key: str, plugin: ImportPlugin, loading: bool) -> None:
         """Report the fetch state to the sidebar and the downloads page."""
         self._downloads.set_activity(
-            f"🔎  Lade Posts von {plugin.name} …" if loading else ""
+            f"⌕  Lade Posts von {plugin.name} …" if loading else ""
         )
         self.loading_changed.emit(key, loading)
 

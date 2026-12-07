@@ -162,7 +162,7 @@ class DetailDialog(QDialog):
         title_lbl.setWordWrap(True)
         layout.addWidget(title_lbl)
 
-        grp_text = f"📂 {self.entry.group}" if self.entry.group else "📂 Keine Gruppe"
+        grp_text = f"▸ {self.entry.group}" if self.entry.group else "▸ Keine Gruppe"
         grp_lbl = QLabel(grp_text)
         grp_lbl.setObjectName("MutedLabel")
         grp_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
@@ -224,7 +224,7 @@ class DetailDialog(QDialog):
         buttons = QHBoxLayout()
         buttons.setSpacing(8)
         btn_edit = button(
-            "✏️  Manuell bearbeiten",
+            "✎  Manuell bearbeiten",
             "secondary",
             self._trigger_edit,
             cursor=True,
@@ -577,8 +577,8 @@ class GroupRandomDialog(QDialog):
         button_row = QHBoxLayout()
         button_row.setSpacing(8)
         btn_cancel = button("Abbrechen", "ghost", self.reject)
-        btn_normal = button("🎲  Normal", "secondary", lambda: self._execute(False))
-        btn_smart = button("⚖️  Smart", "primary", lambda: self._execute(True))
+        btn_normal = button("⚄  Normal", "secondary", lambda: self._execute(False))
+        btn_smart = button("⚖  Smart", "primary", lambda: self._execute(True))
         button_row.addWidget(btn_cancel)
         button_row.addStretch()
         button_row.addWidget(btn_normal)

@@ -76,10 +76,10 @@ logger = logging.getLogger(__name__)
 
 # Display labels live in the GUI; MediaType values are storage keys.
 PAGE_TITLES = {
-    MediaType.IMAGE: "🖼️ Bilder",
-    MediaType.VIDEO: "🎬 Videos",
-    DOWNLOADS: "⬇️ Downloads",
-    WHEEL: "🎡 Glücksrad",
+    MediaType.IMAGE: "▣ Bilder",
+    MediaType.VIDEO: "▶ Videos",
+    DOWNLOADS: "⬇ Downloads",
+    WHEEL: "◎ Glücksrad",
 }
 # Singular and plural for the "new entry" menu.
 TYPE_NAMES = {MediaType.IMAGE: ("Bild", "Bilder"), MediaType.VIDEO: ("Video", "Videos")}
@@ -539,10 +539,10 @@ class MainWindow(QMainWindow):
 
         suffix = " · KI" if self.config.is_ai else ""
         if self.config.volume_uuid and not location.available:
-            suffix += " · 🔌 Stick nicht verbunden"
+            suffix += " · ↯ Stick nicht verbunden"
         self.setWindowTitle(f"MediaVault – {self.config.name}{suffix}")
         self.sidebar.set_stick_status(
-            f"🔌 {self.config.volume_label or 'Stick'} · "
+            f"↯ {self.config.volume_label or 'Stick'} · "
             f"{'verbunden' if location.available else 'nicht verbunden'}"
             if self.config.volume_uuid
             else "Kein Stick zugeordnet"

@@ -21,7 +21,7 @@ VIDEO_EXTS = {".mp4", ".mkv", ".avi", ".mov", ".webm", ".m4v", ".wmv", ".gif"}
 DATA_DIR = "_MediaVault"
 # Folders that never hold library media: the phone data and the local rubbish
 # folders of the MEGA desktop app, where files deleted in the cloud end up.
-SKIP_DIRS = {DATA_DIR, "Rubbish", ".debris"}
+SKIP_DIRS = {DATA_DIR, "Rubbish", ".debris", "SyncDebris"}
 
 
 def is_video(path: str) -> bool:

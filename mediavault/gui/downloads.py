@@ -43,9 +43,9 @@ OPEN_STATES = (JobState.WAITING, JobState.RUNNING)
 
 _JOB_ICONS = {
     JobState.WAITING: "⏳",
-    JobState.RUNNING: "⬇️",
-    JobState.DONE: "✅",
-    JobState.ERROR: "⚠️",
+    JobState.RUNNING: "⬇",
+    JobState.DONE: "✔",
+    JobState.ERROR: "⚠",
 }
 
 
@@ -151,7 +151,7 @@ class DownloadRow(QFrame):
     def set_job(self, job: DownloadJob) -> None:
         """Update icon, title, status, progress bar and error detail from the job."""
         done_with_errors = job.state is JobState.DONE and job.failed > 0
-        self.lbl_icon.setText("⚠️" if done_with_errors else _JOB_ICONS[job.state])
+        self.lbl_icon.setText("⚠" if done_with_errors else _JOB_ICONS[job.state])
         self.lbl_title.setText(f"#{job.number}  {job.label}")
         self.lbl_status.setText(download_status_text(job))
         self.bar.setVisible(job.state is JobState.RUNNING)

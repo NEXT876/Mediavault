@@ -78,8 +78,8 @@ def test_one_button_per_plugin(sidebar):
     sidebar.set_plugins([("a", "A"), ("b", "B")])
     assert sidebar._online_section.isVisibleTo(sidebar)
     assert [btn.text() for btn in sidebar._plugin_buttons.values()] == [
-        "⬇️  A",
-        "⬇️  B",
+        "⬇  A",
+        "⬇  B",
     ]
     clicked = []
     sidebar.plugin_requested.connect(clicked.append)
@@ -97,9 +97,9 @@ def test_plugin_loading_text(sidebar):
     sidebar.set_plugins([("a", "A")])
     sidebar.set_plugin_loading("a", True)
     button = sidebar._plugin_buttons["a"]
-    assert (button.text(), button.isEnabled()) == ("⬇️  Lade Posts …", False)
+    assert (button.text(), button.isEnabled()) == ("⬇  Lade Posts …", False)
     sidebar.set_plugin_loading("a", False)
-    assert (button.text(), button.isEnabled()) == ("⬇️  A", True)
+    assert (button.text(), button.isEnabled()) == ("⬇  A", True)
     sidebar.set_plugin_loading("unknown", True)  # no error for stale keys
 
 
