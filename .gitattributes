@@ -1,2 +1,13 @@
 *.bat text eol=crlf
 *.sh text eol=lf
+
+# Exclude Claude-specific and development-only files from release source archives.
+.claude export-ignore
+CLAUDE.md export-ignore
+.mcp.json export-ignore
+.github export-ignore
+.gitignore export-ignore
+.gitattributes export-ignore
+tests export-ignore
+scripts export-ignore
+mobile/*.test.js export-ignore

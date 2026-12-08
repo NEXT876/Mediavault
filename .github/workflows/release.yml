@@ -150,5 +150,4 @@ jobs:
             release-assets/SHA256SUMS.txt \
             --verify-tag \
             --title "MediaVault $GITHUB_REF_NAME" \
-            --notes "$NOTES" \
-            --generate-notes
+            --notes "$NOTES"
