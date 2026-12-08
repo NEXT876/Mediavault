@@ -7,14 +7,122 @@ after the main window has painted, so the splash never freezes mid-redraw.
 """
 
 import sys
+import tempfile
+from importlib import metadata
+from pathlib import Path
 
 from PyQt6.QtCore import QCoreApplication, Qt, QTimer
-from PyQt6.QtGui import QColor, QFont, QPainter, QPixmap
+from PyQt6.QtGui import QColor, QFont, QIcon, QImage, QImageWriter, QPainter, QPixmap
 from PyQt6.QtWidgets import QApplication, QSplashScreen
 
+from mediavault import media_preview
 from mediavault.config import setup_logging
 from mediavault.gui.main_window import MainWindow
 from mediavault.gui.theme import FONT_FAMILIES, ThemeManager
+from mediavault.plugins import default_plugin_root
+
+
+def app_version() -> str:
+    """Return the installed MediaVault version, falling back to ``1.0.0``."""
+    try:
+        return metadata.version("mediavault")
+    except metadata.PackageNotFoundError:
+        return "1.0.0"
+
+
+def asset_path(name: str) -> Path:
+    """Return the path to a bundled asset under ``mediavault/assets``."""
+    base = Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parent.parent))
+    return base / "mediavault" / "assets" / name
+
+
+def run_self_test(log_path: str | None = None) -> int:
+    """Verify bundled runtime capabilities (icon, image formats, OpenCV, plugins).
+
+    Intended as a headless smoke test for standalone PyInstaller binaries.
+    Writes a line-by-line report to ``log_path`` (when provided) and stdout.
+    """
+    _app = QApplication.instance() or QApplication([])
+    lines: list[str] = []
+    ok = True
+
+    def record(passed: bool, label: str, detail: str = "") -> None:
+        nonlocal ok
+        if not passed:
+            ok = False
+        prefix = "OK" if passed else "FAIL"
+        lines.append(f"{prefix}: {label}" + (f" ({detail})" if detail else ""))
+
+    icon_file = asset_path("icon.png")
+    icon_ok = icon_file.is_file() and not QIcon(str(icon_file)).isNull()
+    record(icon_ok, "icon", str(icon_file))
+
+    formats = {bytes(fmt).lower() for fmt in QImageWriter.supportedImageFormats()}
+    required_formats = {b"webp", b"jpeg", b"png"}
+    missing = sorted(f.decode("ascii") for f in (required_formats - formats))
+    record(not missing, "qt-image-formats", "missing: " + ",".join(missing) if missing else "webp,jpeg,png")
+
+    try:
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            webp_path = Path(tmp_dir) / "probe.webp"
+            probe_img = QImage(64, 64, QImage.Format.Format_RGB32)
+            probe_img.fill(0x336699)
+            saved = probe_img.save(str(webp_path), "WEBP")
+            reloaded = QImage(str(webp_path))
+            webp_ok = (
+                saved
+                and not reloaded.isNull()
+                and (reloaded.width(), reloaded.height()) == (64, 64)
+            )
+            record(webp_ok, "webp-roundtrip")
+
+            cv_ok = False
+            cv_detail = "cv2 missing"
+            if media_preview.HAS_CV2:
+                import cv2
+                import numpy as np
+
+                avi_path = Path(tmp_dir) / "probe.avi"
+                writer = cv2.VideoWriter(
+                    str(avi_path),
+                    cv2.VideoWriter_fourcc(*"MJPG"),
+                    10.0,
+                    (64, 64),
+                )
+                if not writer.isOpened():
+                    cv_detail = "VideoWriter failed to open"
+                else:
+                    try:
+                        frame = np.full((64, 64, 3), 128, dtype=np.uint8)
+                        for _ in range(3):
+                            writer.write(frame)
+                    finally:
+                        writer.release()
+                    extracted = media_preview.get_video_frame_image(str(avi_path))
+                    cv_ok = (
+                        extracted is not None
+                        and not extracted.isNull()
+                        and (extracted.width(), extracted.height()) == (64, 64)
+                    )
+                    cv_detail = "64x64" if cv_ok else "invalid frame"
+            record(cv_ok, "opencv-video-frame", cv_detail)
+    except Exception as exc:  # noqa: BLE001
+        record(False, "runtime-probe", f"{type(exc).__name__}: {exc}")
+
+    plugin_root = default_plugin_root()
+    frozen = bool(getattr(sys, "frozen", False))
+    expected_frozen = Path(sys.executable).resolve().parent / "plugins"
+    plugin_ok = isinstance(plugin_root, Path) and (
+        not frozen or plugin_root == expected_frozen
+    )
+    record(plugin_ok, "plugin-root", str(plugin_root))
+
+    report = "\n".join(lines) + "\n"
+    if log_path:
+        Path(log_path).write_text(report, encoding="utf-8")
+    if sys.stdout is not None:
+        print(report, end="")
+    return 0 if ok else 1
 
 
 def _splash_font(point_size: int, weight: QFont.Weight = QFont.Weight.Normal) -> QFont:
@@ -71,12 +179,29 @@ def main() -> None:
     then after at least 1.2 s show the window and schedule the first folder scan.
     Never returns; exits the process with the Qt event loop's return code.
     """
+    args = sys.argv[1:]
+    if "--version" in args:
+        if sys.stdout is not None:
+            print(f"MediaVault {app_version()}")
+        sys.exit(0)
+    if "--self-test" in args:
+        idx = args.index("--self-test")
+        log_path = (
+            args[idx + 1]
+            if idx + 1 < len(args) and not args[idx + 1].startswith("-")
+            else None
+        )
+        sys.exit(run_self_test(log_path))
+
     setup_logging()
     QCoreApplication.setOrganizationName("MediaVault")
     QCoreApplication.setApplicationName("MediaVault")
 
     app = QApplication(sys.argv)
     app.setStyle("Fusion")
+    icon_file = asset_path("icon.png")
+    if icon_file.is_file():
+        app.setWindowIcon(QIcon(str(icon_file)))
     font = app.font()
     font.setFamilies(FONT_FAMILIES)
     app.setFont(font)

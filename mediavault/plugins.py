@@ -24,7 +24,19 @@ from mediavault.models import FetchResult, RemotePost, VaultConfig
 
 logger = logging.getLogger(__name__)
 
-PLUGIN_ROOT = Path(mediavault.__file__).resolve().parent.parent / "plugins"
+def default_plugin_root() -> Path:
+    """Return the default ``plugins/`` directory.
+
+    In a frozen PyInstaller executable this sits next to the binary so
+    users can drop plugins beside it; from source it sits next to the
+    ``mediavault`` package.
+    """
+    if getattr(sys, "frozen", False):
+        return Path(sys.executable).resolve().parent / "plugins"
+    return Path(mediavault.__file__).resolve().parent.parent / "plugins"
+
+
+PLUGIN_ROOT = default_plugin_root()
 PRIVATE = "private"
 
 
