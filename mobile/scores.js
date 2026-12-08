@@ -16,7 +16,7 @@ const cache = new Map() // node -> current item, dropped per node on record()
 
 export const onChange = fn => { listener = fn }
 
-export function activate(lib) {
+export function activate(lib, { cached = false } = {}) {
   clearTimeout(S?.timer)
   cache.clear()
   S = null
@@ -25,11 +25,16 @@ export function activate(lib) {
   S = { lib, qKey: 'mv-queue:' + id, sKey: 'mv-sent:' + id, timer: 0, busy: false,
     keys: new Map(Object.keys(items).map(k => [k.toLowerCase(), k])) }
   S.queue = read(S.qKey)
-  S.sent = liveBatches(read(S.sKey), new Set(lib.export.applied ?? []), changeNames(lib.dataDir))
-  write(S.sKey, S.sent)
+  const applied = new Set(lib.export.applied ?? [])
+  if (cached) {
+    S.sent = read(S.sKey).filter(b => !applied.has(b.name))
+  } else {
+    S.sent = liveBatches(read(S.sKey), applied, changeNames(lib.dataDir))
+    write(S.sKey, S.sent)
+  }
   S.byPath = new Map()
   for (const e of [...S.sent.flatMap(b => b.events), ...S.queue]) addEvent(e)
-  if (S.queue.length || S.sent.some(b => b.pending)) schedule(S) // left over from an earlier run
+  if (!cached && (S.queue.length || S.sent.some(b => b.pending))) schedule(S) // left over from an earlier run
 }
 
 const addEvent = e => {

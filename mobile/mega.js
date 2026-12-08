@@ -217,14 +217,16 @@ export async function upload(folder, file, onProgress, known = new Set()) {
 const CHANGES_DIR = 'changes'
 const childDir = (node, name) => node.children?.find(n => n.directory && n.name === name)
 
-// Nearest of folder and its ancestors with _MediaVault/phone.json (newest one if MEGA kept duplicates).
+// Nearest of folder and its ancestors with _MediaVault/phone.json (newest one if MEGA kept duplicate folders or files).
 export function findLibrary(folder) {
   for (let root = folder; root; root = root.parent) {
-    const dataDir = childDir(root, DATA_DIR)
-    const exportNode = (dataDir?.children ?? [])
-      .filter(n => !n.directory && n.name === 'phone.json')
-      .sort((a, b) => b.timestamp - a.timestamp)[0]
-    if (exportNode) return { root, dataDir, exportNode }
+    const matches = (root.children ?? [])
+      .filter(d => d.directory && d.name === DATA_DIR)
+      .flatMap(dataDir => (dataDir.children ?? [])
+        .filter(n => !n.directory && n.name === 'phone.json')
+        .map(exportNode => ({ root, dataDir, exportNode })))
+      .sort((a, b) => (b.exportNode.timestamp ?? 0) - (a.exportNode.timestamp ?? 0))
+    if (matches[0]) return matches[0]
   }
   return null
 }
@@ -245,12 +247,58 @@ export async function exportThumb(dataDir, name, node) {
   return thumb
 }
 
-export async function loadExport(exportNode) {
+function parseExportObject(raw) {
+  const parsed = JSON.parse(typeof raw === 'string' ? raw : new TextDecoder().decode(raw))
+  return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : null
+}
+
+export async function cachedExport(rootId) {
+  if (!rootId) return null
+  const blob = await cacheGet('mv-files', './e/' + rootId)
+  if (!blob) return null
   try {
-    return JSON.parse(new TextDecoder().decode(await exportNode.downloadBuffer({})))
+    return parseExportObject(await blob.text())
+  } catch (e) {
+    console.warn('cached phone.json parse failed', e)
+    return null
+  }
+}
+
+export async function saveCachedExport(rootId, data, gen = generation) {
+  if (!rootId || !data || typeof data !== 'object' || Array.isArray(data)) return
+  const blob = new Blob([JSON.stringify(data)], { type: 'application/json' })
+  await cachePut('mv-files', './e/' + rootId, blob, gen)
+}
+
+export async function loadExport(exportNode, { timeoutMs = 12000 } = {}) {
+  if (!exportNode) return null
+  const ctrl = new AbortController()
+  let timer
+  const timeout = new Promise((_, reject) => {
+    timer = setTimeout(() => {
+      const err = new DOMException('Timeout', 'AbortError')
+      ctrl.abort(err)
+      reject(err)
+    }, timeoutMs)
+  })
+  try {
+    const download = (
+      exportNode.key instanceof Uint8Array &&
+      exportNode.key.length === 32 &&
+      exportNode.size > 0 &&
+      exportNode.api &&
+      globalThis.crypto?.subtle
+    )
+      ? downloadRange(exportNode, 0, exportNode.size - 1, ctrl.signal)
+      : exportNode.downloadBuffer({ handleRetries: (_tries, err, cb) => cb(err) })
+    download.catch(() => {})
+    const raw = await Promise.race([download, timeout])
+    return parseExportObject(raw)
   } catch (e) {
     console.warn('phone.json load failed', e)
     return null
+  } finally {
+    clearTimeout(timer)
   }
 }
 
