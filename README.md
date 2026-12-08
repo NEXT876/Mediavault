@@ -114,9 +114,24 @@ selected cards glow.
 
 ### Windows
 
-A standalone `.exe` that needs no Python will be attached to the
-[releases](https://github.com/NEXT876/Mediavault/releases). Until the first
-release, install from source as described below.
+Download `MediaVault-windows-x86_64.exe` from the
+[releases](https://github.com/NEXT876/Mediavault/releases) page and run it — no
+Python installation is required. To use import plugins with the standalone
+binary, place the `plugins/` folder in the same directory as the `.exe`.
+
+### Linux
+
+Download `MediaVault-linux-x86_64` from the
+[releases](https://github.com/NEXT876/Mediavault/releases) page, mark it
+executable, and launch it (no Python installation required):
+
+```bash
+chmod +x MediaVault-linux-x86_64
+./MediaVault-linux-x86_64
+```
+
+To use import plugins with the standalone binary, place the `plugins/` folder in
+the same directory as the binary.
 
 ### From source
 
