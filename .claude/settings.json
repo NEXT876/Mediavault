@@ -1,0 +1,14 @@
+{
+  "autoCompactWindow": 300000,
+  "outputStyle": "Concise",
+  "permissions": {
+    "allow": [
+      "Bash(git diff:*)",
+      "Bash(git status:*)"
+    ],
+    "deny": [
+      "Bash(git push origin main:*)",
+      "Bash(git push origin HEAD:main:*)"
+    ]
+  }
+}

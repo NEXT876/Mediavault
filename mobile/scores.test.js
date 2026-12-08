@@ -139,3 +139,28 @@ test('scores: flush reserves batch name, retries with same name on failure, and 
 test('fingerprint helper smoke for scores module compatibility', () => {
   assert.ok(fingerprint(new Uint8Array([1, 2, 3]), 1).length >= 22)
 })
+
+test('scores: cached activate overlays events without pruning mv-sent in localStorage', () => {
+  env.storage.clear()
+  const lib = makeLib({
+    items: { 'a.jpg': { title: 'A', type: 'image', score: 50, watched: 0, last_watched: 0, ratings: 0 } },
+    changeFiles: [], // stale dataDir missing batch file on disk/MEGA
+  })
+  const sentBefore = [{ name: 'b1.json', events: [{ path: 'a.jpg', kind: 'rate', value: 5, at: 100 }] }]
+  env.storage.set('mv-sent:root1', JSON.stringify(sentBefore))
+  env.storage.set('mv-queue:root1', JSON.stringify([{ path: 'a.jpg', kind: 'view', at: 200 }]))
+
+  const node = makeFile(lib.root, 'a.jpg')
+  scores.activate(lib, { cached: true })
+  assert.equal(scores.item(node).score, 60)
+  assert.equal(scores.item(node).watched, 2)
+  assert.deepEqual(JSON.parse(env.storage.get('mv-sent:root1')), sentBefore)
+
+  // Fresh activate without the batch in changeNames or applied prunes it normally.
+  scores.activate(lib)
+  assert.deepEqual(JSON.parse(env.storage.get('mv-sent:root1')), [])
+  assert.equal(scores.item(node).score, 50)
+  assert.equal(scores.item(node).watched, 1)
+  scores.activate(null)
+})
+

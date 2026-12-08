@@ -594,3 +594,87 @@ test('failed upload stops writeChunks cleanly without leaving dangling rejection
   assert.equal(ended, false)
   assert.equal(listeners.has('drain'), false)
 })
+
+test('findLibrary scans duplicate _MediaVault folders and picks newest phone.json', async () => {
+  const { findLibrary } = await import('./mega.js')
+  const oldExport = { name: 'phone.json', directory: false, timestamp: 100 }
+  const newestExport = { name: 'phone.json', directory: false, timestamp: 300 }
+  const noTsExport = { name: 'phone.json', directory: false }
+  const dir1 = { name: '_MediaVault', directory: true, children: [noTsExport, oldExport] }
+  const dir2 = { name: '_MediaVault', directory: true, children: [newestExport] }
+  const root = { name: 'Lib', directory: true, children: [dir1, dir2], parent: null }
+  const sub = { name: 'Sub', directory: true, children: [], parent: root }
+
+  const found = findLibrary(sub)
+  assert.equal(found?.root, root)
+  assert.equal(found?.dataDir, dir2)
+  assert.equal(found?.exportNode, newestExport)
+})
+
+test('loadExport supports WebCrypto fast path, timeout abort, non-object JSON rejection, and fast-fail fallback', async () => {
+  const { loadExport } = await import('./mega.js')
+  const payload = Buffer.from('{"version":1,"theme":"neon","items":{"a.jpg":{"score":80}}}')
+  const { nodeKey, cipherSlice } = makeEncryptedHelper(17)
+  // Encrypt payload using AES-CTR matching makeEncryptedHelper by XORing plaintext with keystream.
+  const keystream = Buffer.from(cipherSlice(0, payload.length - 1))
+  const plainZero = makeEncryptedHelper(17).plainSlice(0, payload.length - 1)
+  const encrypted = Buffer.alloc(payload.length)
+  for (let i = 0; i < payload.length; i++) encrypted[i] = payload[i] ^ (keystream[i] ^ plainZero[i])
+
+  const fastNode = Object.assign(Object.create(MegaFile.prototype), {
+    key: nodeKey,
+    nodeId: 'exp1',
+    size: payload.length,
+    api: {
+      request(_req, cb) { cb(null, { g: 'https://dl/exp1', s: payload.length }) },
+      async fetch() { return new Response(encrypted) },
+    },
+  })
+  assert.deepEqual(await loadExport(fastNode), { version: 1, theme: 'neon', items: { 'a.jpg': { score: 80 } } })
+
+  // Non-object JSON values are rejected.
+  const arrayNode = { async downloadBuffer() { return new TextEncoder().encode('[1,2]') } }
+  const nullNode = { async downloadBuffer() { return new TextEncoder().encode('null') } }
+  assert.equal(await loadExport(arrayNode), null)
+  assert.equal(await loadExport(nullNode), null)
+
+  // downloadBuffer fallback receives a non-delaying handleRetries function.
+  let seenOpts
+  const fallbackNode = {
+    async downloadBuffer(opts) {
+      seenOpts = opts
+      return new TextEncoder().encode('{"version":1}')
+    },
+  }
+  assert.deepEqual(await loadExport(fallbackNode), { version: 1 })
+  assert.equal(typeof seenOpts?.handleRetries, 'function')
+  let retryErr
+  seenOpts.handleRetries(1, new Error('fail-fast'), e => { retryErr = e })
+  assert.equal(retryErr?.message, 'fail-fast')
+
+  // Timeout aborts cleanly without hanging.
+  const hangingNode = { downloadBuffer() { return new Promise(() => {}) } }
+  assert.equal(await loadExport(hangingNode, { timeoutMs: 25 }), null)
+})
+
+test('cachedExport and saveCachedExport round-trip via Cache Storage and handle missing or corrupt cache', async () => {
+  const { cachedExport, saveCachedExport } = await import('./mega.js')
+  const origCaches = Object.getOwnPropertyDescriptor(globalThis, 'caches')
+  try {
+    delete globalThis.caches
+    assert.equal(await cachedExport('rootA'), null)
+
+    const { stores, api } = mockCaches()
+    Object.defineProperty(globalThis, 'caches', { value: api, configurable: true })
+    const data = { version: 1, theme: 'dark', items: { 'x.jpg': { score: 77 } } }
+    await saveCachedExport('rootA', data)
+    assert.deepEqual(await cachedExport('rootA'), data)
+
+    stores.get('mv-files').set('./e/rootA', new Response('{corrupt'))
+    assert.equal(await cachedExport('rootA'), null)
+  } finally {
+    if (origCaches) Object.defineProperty(globalThis, 'caches', origCaches)
+    else delete globalThis.caches
+  }
+})
+

@@ -1,5 +1,5 @@
-import { login, restoreSession, logout, getFile, streamUrl, stopStream, answerRange, STREAM_MIN, cachedThumb, makeThumb, exportThumb, trash, upload, epoch, findLibrary, loadExport } from './mega.js'
-import { mediaKind, showsAsImage, knownContent, collectMedia, listFolders, sortEntries, isNetworkError, scoreTier, reloadOnReturn, createViewerGestures } from './logic.js'
+import { login, restoreSession, logout, getFile, streamUrl, stopStream, answerRange, STREAM_MIN, cachedThumb, makeThumb, exportThumb, trash, upload, epoch, findLibrary, loadExport, cachedExport, saveCachedExport } from './mega.js'
+import { DATA_DIR, mediaKind, showsAsImage, knownContent, collectMedia, listFolders, sortEntries, isNetworkError, scoreTier, reloadOnReturn, createViewerGestures } from './logic.js'
 import * as scores from './scores.js'
 import { showRating, render as renderRating } from './rating.js'
 import * as random from './random.js'
@@ -65,6 +65,8 @@ function showFolders() {
 }
 
 function openFolder(folder) {
+  libToken++
+  clearLibRetry()
   store.set('mv-folder', folder.nodeId)
   state.folder = folder
   state.lib = undefined
@@ -78,6 +80,7 @@ function openFolder(folder) {
   loadLibrary(folder) // after the grid: the export never blocks it
 }
 
+let libToken = 0
 let retryLibCleanup = null
 
 function clearLibRetry() {
@@ -85,43 +88,87 @@ function clearLibRetry() {
   retryLibCleanup = null
 }
 
-async function loadLibrary(folder) {
+function syncViewerRating() {
+  if (!shown) return
+  showRating(shown)
+  $('vfoot').hidden = $('vbar').hidden && $('rate').hidden
+}
+
+function applyLibrary(found, data, { cached = false } = {}) {
+  state.lib = found && { root: found.root, dataDir: found.dataDir, export: data, cached }
+  // a data folder whose export failed to load (offline) keeps the remembered theme
+  if (!found || data) applyTheme(data?.theme)
+  scores.activate(state.lib, { cached })
+  state.tiles.forEach(refreshTile)
+  syncViewerRating()
+  // tiles drawn before the export arrived show ▶ or the phone's own frame; retry visible ones the PC has a preview for
+  if (data) state.tiles.forEach(t => { if (t.seen && !t.pcThumb && scores.item(t.node)?.thumb) enqueue(t) })
+  renderMore(); wheel.refresh()
+}
+
+async function loadLibrary(folder, retryStep = 0) {
+  const me = ++libToken
   clearLibRetry()
   let found = null, data = null
   try {
-    for (let attempt = 0; attempt < 3; attempt++) {
+    found = findLibrary(folder)
+    if (found && !state.lib?.export) {
+      const cached = await cachedExport(found.root.nodeId)
+      if (me !== libToken || folder !== state.folder) return
+      if (cached) applyLibrary(found, cached, { cached: true })
+    }
+    const backoff = [400, 1000, 2000]
+    for (let attempt = 0; attempt < 4; attempt++) {
       found = findLibrary(folder)
       if (!found) break
       data = await loadExport(found.exportNode)
-      if (data || folder !== state.folder) break
-      if (attempt < 2) await new Promise(r => setTimeout(r, 400 * (attempt + 1)))
+      if (me !== libToken || folder !== state.folder) return
+      if (data) break
+      if (attempt < backoff.length) await new Promise(r => setTimeout(r, backoff[attempt]))
+      if (me !== libToken || folder !== state.folder) return
     }
   } catch (e) {
     console.warn('library data lookup failed', e)
-    if (folder === state.folder) { state.lib = null; renderMore(); wheel.refresh() }
+    if (me === libToken && folder === state.folder && !state.lib?.export) applyLibrary(found, null)
     return
   }
-  if (folder !== state.folder) return // another folder or a logout in the meantime
-  state.lib = found && { root: found.root, dataDir: found.dataDir, export: data }
-  // a data folder whose export failed to load (offline) keeps the remembered theme
-  if (!found || data) applyTheme(data?.theme)
-  scores.activate(state.lib)
-  state.tiles.forEach(refreshTile)
-  if (shown) showRating(shown)
-  // tiles drawn before the export arrived show ▶ or the phone's own frame; retry visible ones the PC has a preview for
-  state.tiles.forEach(t => { if (t.seen && !t.pcThumb && scores.item(t.node)?.thumb) enqueue(t) })
-  renderMore(); wheel.refresh()
-  if (found && !data) {
-    const retry = () => {
-      if (document.hidden || folder !== state.folder || state.lib?.export) return
-      clearLibRetry()
-      loadLibrary(folder)
-    }
-    document.addEventListener('visibilitychange', retry)
-    addEventListener('online', retry)
-    retryLibCleanup = () => {
-      document.removeEventListener('visibilitychange', retry)
-      removeEventListener('online', retry)
+  if (me !== libToken || folder !== state.folder) return // another folder or a logout in the meantime
+  if (data) {
+    saveCachedExport(found.root.nodeId, data)
+    applyLibrary(found, data, { cached: false })
+    return
+  }
+  if (!state.lib?.export) applyLibrary(found, null)
+  const retry = () => {
+    if (document.hidden || me !== libToken || folder !== state.folder || (state.lib?.export && !state.lib.cached)) return
+    clearLibRetry()
+    loadLibrary(folder, 0)
+  }
+  const onNode = node => {
+    if (node?.name === 'phone.json' || node?.name === DATA_DIR) retry()
+  }
+  document.addEventListener('visibilitychange', retry)
+  addEventListener('online', retry)
+  const storage = state.storage
+  storage?.on?.('add', onNode)
+  storage?.on?.('update', onNode)
+  const delays = [10000, 30000, 60000]
+  const delay = found && retryStep < delays.length ? delays[retryStep] : 0
+  const timer = delay ? setTimeout(() => {
+    if (me !== libToken || folder !== state.folder || (state.lib?.export && !state.lib.cached)) return
+    clearLibRetry()
+    loadLibrary(folder, retryStep + 1)
+  }, delay) : 0
+  retryLibCleanup = () => {
+    clearTimeout(timer)
+    document.removeEventListener('visibilitychange', retry)
+    removeEventListener('online', retry)
+    if (storage?.off) {
+      storage.off('add', onNode)
+      storage.off('update', onNode)
+    } else if (storage?.removeListener) {
+      storage.removeListener('add', onNode)
+      storage.removeListener('update', onNode)
     }
   }
 }
@@ -170,7 +217,8 @@ async function startRandom(mode) {
 
 function renderMore() {
   $('more-info').textContent = state.lib === undefined ? 'Wird geladen …'
-    : state.lib?.export ? `Mit MediaVault verbunden · Theme vom PC: ${THEMES[document.documentElement.dataset.theme]}`
+    : state.lib?.export
+      ? `Mit MediaVault verbunden${state.lib.cached ? ' (gespeicherter Stand, aktualisiere …)' : ''} · Theme vom PC: ${THEMES[document.documentElement.dataset.theme]}`
     : state.lib ? 'MediaVault-Daten konnten nicht geladen werden. Ordner neu öffnen, um es erneut zu versuchen.'
     : 'Dieser Ordner gehört zu keiner MediaVault-Config. Score, Smart-Zufall und Gruppen sind hier aus.'
 }
@@ -471,9 +519,8 @@ async function openNode(node) {
   $('vmsg').hidden = true
   chrome(true)
   scores.record(node, 'view') // viewing on the phone counts
-  showRating(node)
   $('vbar').hidden = showsAsImage(node.name)
-  $('vfoot').hidden = $('vbar').hidden && $('rate').hidden
+  syncViewerRating()
   $('vseek').value = 0
   $('vtime').textContent = $('vdur').textContent = '0:00'
   $('vprog').hidden = false
@@ -661,6 +708,8 @@ $('sort').onchange = () => {
 async function doLogout() {
   if (!confirm('Abmelden und alle gespeicherten Dateien auf diesem Gerät löschen?')) return
   // stop work that would refill the caches
+  libToken++
+  clearLibRetry()
   // best effort, at most 5 s: a stalled upload must not block the logout (the queue goes with it)
   await Promise.race([scores.flush().catch(() => {}), new Promise(r => setTimeout(r, 5000))])
   scores.activate(null)
@@ -670,7 +719,6 @@ async function doLogout() {
   closeViewer()
   try { await state.storage?.close?.() } catch {}
   try { await logout() } catch (e) { console.warn('logout failed', e) }
-  clearLibRetry()
   document.documentElement.classList.remove('viewing')
   state.storage = state.folder = state.lib = null
   show('s-login')
