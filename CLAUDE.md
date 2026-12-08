@@ -55,6 +55,17 @@
 - Fehlt das Tool: `pip install graphifyy`. Nur `--code-only` bzw. `update`
   nutzen (lokal, ohne LLM); keinen Code an externe LLM-Backends schicken.
 
+## Sprache & Antwortstil (gilt immer)
+
+- **Chat-Antworten:** auf Deutsch, kurz und direkt gemäß `.claude/output-styles/concise.md` (in `.claude/settings.json` aktiviert).
+- **Code, Commits, PRs, GitHub-Issues:** auf Englisch.
+- **Claude-Dateien (`CLAUDE.md`, `.claude/`):** auf Englisch (weniger Tokens).
+
+## Dateien & Hygiene
+
+- Sehr große oder generierte Dateien nie komplett einlesen, sondern gezielt mit `grep` oder Zeilenbereichen arbeiten.
+- Specs und Pläne (`docs/superpowers/specs/`, `docs/superpowers/plans/`) löschen, sobald sie fertig umgesetzt sind, im selben Branch wie die Umsetzung.
+
 ## Gedächtnis (dauerhafte Notizen)
 
 - Sprache: Antworten auf Deutsch. GitHub-Issues und PRs (Titel und Text) auf Englisch.
@@ -66,15 +77,15 @@
   5. MediaDatabase schreibt bei jeder Änderung alles neu (erst bei großen Bibliotheken relevant)
 - Offene Feature-Ideen: Duell-Modus (Elo), Diashow mit Schnellbewertung,
   Backups von media_data.json, Tags statt Gruppen.
-- Specs und Pläne (`docs/superpowers/specs/`, `docs/superpowers/plans/`) löschen,
-  sobald sie fertig umgesetzt sind, im selben Branch wie die Umsetzung.
 - Branch-Namen immer nach der Git-Workflow-Regel oben (`fix/…`, `feature/…` …),
   auch in Cloud-Sessions, die einen `claude/…`-Branch vorgeben.
 - Das Repo heißt auf GitHub `NEXT876/Mediavault` (kleines v), Remote:
   `https://github.com/NEXT876/Mediavault.git`.
 - Neue Notizen hier eintragen, wenn Ben sagt „merk dir …".
-- Modelle und Subagents: Planung, Architektur und Reviews selbst machen (Opus).
-  Routinearbeit nach einem fertigen Plan nur dann an Subagents mit
-  `model: sonnet` geben, wenn es sich lohnt: mehrere unabhängige, klar
-  umrissene Aufgaben oder viel mechanische Arbeit. Kleine Aufgaben und alles,
-  was Gesprächskontext braucht, ohne Subagents direkt erledigen.
+- Modelle und Subagents: Orchestrator (Haupt-Session) macht Planung, Architektur,
+  Reviews, Commits und Pushes (Opus). Definitionen in `.claude/agents/`:
+  - `sucher` (`haiku`, read-only): ab ca. 3 Suchen einsetzen.
+  - `umsetzer` (`sonnet`, klar umrissene Teilaufgaben mit eindeutiger Dateiliste,
+    kein Commit/Push).
+  Subagents starten ohne Gesprächskontext — kleine Aufgaben und alles, was
+  Kontext braucht, direkt in der Haupt-Session erledigen.
