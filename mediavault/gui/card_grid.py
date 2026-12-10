@@ -11,8 +11,18 @@ Shift+click selects a range, dragging draws a rubber band via
 import logging
 from collections.abc import Iterable
 
-from PyQt6.QtCore import QEvent, QObject, QPoint, Qt, QTimer, pyqtSignal
-from PyQt6.QtGui import QPixmap, QResizeEvent
+from PyQt6.QtCore import (
+    QAbstractAnimation,
+    QEasingCurve,
+    QEvent,
+    QObject,
+    QPoint,
+    QPropertyAnimation,
+    Qt,
+    QTimer,
+    pyqtSignal,
+)
+from PyQt6.QtGui import QPixmap, QResizeEvent, QWheelEvent
 from PyQt6.QtWidgets import QApplication, QGridLayout, QLabel, QScrollArea, QWidget
 
 from mediavault.gui.selection import RubberBandSelector
@@ -102,6 +112,10 @@ class CardGrid(QScrollArea):
         self.verticalScrollBar().setSingleStep(
             (CARD_HEIGHT + self.GRID_SPACING) // max(1, QApplication.wheelScrollLines())
         )
+        # A jump of one row looks like the images change, so notches glide instead.
+        self._wheel_anim = QPropertyAnimation(self.verticalScrollBar(), b"value", self)
+        self._wheel_anim.setDuration(150)
+        self._wheel_anim.setEasingCurve(QEasingCurve.Type.OutCubic)
         self.viewport().setObjectName("GridViewport")
         self.viewport().installEventFilter(self)
 
@@ -174,6 +188,28 @@ class CardGrid(QScrollArea):
         """Recalculate the column count when the grid is resized."""
         super().resizeEvent(event)
         self._update_columns()
+
+    def wheelEvent(self, event: QWheelEvent) -> None:
+        """Animate mouse wheel notches; touchpad pixel scrolling stays direct."""
+        notches = event.angleDelta().y() / 120
+        if (
+            not notches
+            or not event.pixelDelta().isNull()
+            or event.modifiers() != Qt.KeyboardModifier.NoModifier
+        ):
+            super().wheelEvent(event)
+            return
+        bar = self.verticalScrollBar()
+        running = self._wheel_anim.state() == QAbstractAnimation.State.Running
+        # Further notches during the glide add to its target instead of restarting short.
+        start = self._wheel_anim.endValue() if running else bar.value()
+        step = bar.singleStep() * QApplication.wheelScrollLines()
+        target = max(bar.minimum(), min(bar.maximum(), round(start - notches * step)))
+        self._wheel_anim.stop()
+        self._wheel_anim.setStartValue(bar.value())
+        self._wheel_anim.setEndValue(target)
+        self._wheel_anim.start()
+        event.accept()
 
     def eventFilter(self, obj: QObject, event: QEvent) -> bool:
         """Recalculate the column count when the scroll viewport changes width."""
