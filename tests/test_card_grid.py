@@ -10,6 +10,7 @@ from PyQt6.QtCore import Qt  # noqa: E402
 from PyQt6.QtWidgets import QApplication  # noqa: E402
 
 from mediavault.gui.card_grid import CardGrid  # noqa: E402
+from mediavault.gui.widgets import CARD_HEIGHT  # noqa: E402
 from mediavault.models import MediaItem  # noqa: E402
 
 NONE = Qt.KeyboardModifier.NoModifier
@@ -175,3 +176,9 @@ def test_a_release_without_its_press_is_no_click(app):
 
     QTest.mouseClick(card, Qt.MouseButton.LeftButton, pos=QPoint(10, 10))
     assert clicks == [True]
+
+
+def test_wheel_notch_scrolls_about_one_card_row(app):
+    step = CardGrid().verticalScrollBar().singleStep()
+    notch = step * QApplication.wheelScrollLines()
+    assert CARD_HEIGHT - 3 <= notch <= CARD_HEIGHT + CardGrid.GRID_SPACING

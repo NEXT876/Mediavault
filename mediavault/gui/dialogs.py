@@ -522,6 +522,7 @@ def group_checklist(groups: list[str]) -> tuple[QScrollArea, dict[str, QCheckBox
     vbox.addStretch()
     scroll = QScrollArea()
     scroll.setWidgetResizable(True)
+    scroll.verticalScrollBar().setSingleStep(30)
     scroll.setWidget(content)
     return scroll, boxes
 

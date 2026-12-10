@@ -302,6 +302,7 @@ class DownloadsPage(QWidget):
         self.scroll = QScrollArea()
         self.scroll.setWidgetResizable(True)
         self.scroll.setObjectName("CardScroll")
+        self.scroll.verticalScrollBar().setSingleStep(30)
         container = QWidget()
         container.setObjectName("GridContainer")
         self._rows_layout = QVBoxLayout(container)

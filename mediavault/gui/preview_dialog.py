@@ -70,6 +70,7 @@ class PreviewDialog(QDialog):
 
         scroll = QScrollArea()
         scroll.setWidgetResizable(True)
+        scroll.verticalScrollBar().setSingleStep(30)
         content = QWidget()
         grid = QGridLayout(content)
         for index, post in enumerate(posts):
