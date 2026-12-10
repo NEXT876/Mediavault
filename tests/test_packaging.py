@@ -36,7 +36,7 @@ def test_app_version_matches_pyproject():
     expected = tomllib.loads(pyproject.read_text(encoding="utf-8"))["project"][
         "version"
     ]
-    assert app_version() == expected == "1.0.0"
+    assert app_version() == expected == "1.1.0"
 
 
 def test_run_self_test_succeeds_and_writes_log(tmp_path):

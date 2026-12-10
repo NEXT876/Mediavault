@@ -32,11 +32,11 @@ from mediavault.plugins import default_plugin_root
 
 
 def app_version() -> str:
-    """Return the installed MediaVault version, falling back to ``1.0.0``."""
+    """Return the installed MediaVault version, falling back to ``1.1.0``."""
     try:
         return metadata.version("mediavault")
     except metadata.PackageNotFoundError:
-        return "1.0.0"
+        return "1.1.0"
 
 
 def asset_path(name: str) -> Path:
