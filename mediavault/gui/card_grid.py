@@ -17,7 +17,7 @@ from PyQt6.QtWidgets import QApplication, QGridLayout, QLabel, QScrollArea, QWid
 
 from mediavault.gui.selection import RubberBandSelector
 from mediavault.gui.thumbnails import load_thumbnail, load_thumbnails
-from mediavault.gui.widgets import CARD_WIDTH, MediaCard
+from mediavault.gui.widgets import CARD_HEIGHT, CARD_WIDTH, MediaCard
 from mediavault.gui.worker import Worker
 from mediavault.models import MediaItem
 
@@ -98,6 +98,10 @@ class CardGrid(QScrollArea):
             Qt.AlignmentFlag.AlignTop | Qt.AlignmentFlag.AlignLeft
         )
         self.setWidget(container)
+        # Qt scrolls singleStep * wheelScrollLines per notch: one notch = one card row.
+        self.verticalScrollBar().setSingleStep(
+            (CARD_HEIGHT + self.GRID_SPACING) // max(1, QApplication.wheelScrollLines())
+        )
         self.viewport().setObjectName("GridViewport")
         self.viewport().installEventFilter(self)
 
