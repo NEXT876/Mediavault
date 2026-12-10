@@ -22,7 +22,7 @@ from PyQt6.QtCore import (
     QTimer,
     pyqtSignal,
 )
-from PyQt6.QtGui import QPixmap, QResizeEvent, QWheelEvent
+from PyQt6.QtGui import QInputDevice, QPixmap, QResizeEvent, QWheelEvent
 from PyQt6.QtWidgets import QApplication, QGridLayout, QLabel, QScrollArea, QWidget
 
 from mediavault.gui.selection import RubberBandSelector
@@ -194,7 +194,9 @@ class CardGrid(QScrollArea):
         notches = event.angleDelta().y() / 120
         if (
             not notches
-            or not event.pixelDelta().isNull()
+            # Wayland gives mouse wheels a pixelDelta too; only touchpads have a phase.
+            or event.phase() != Qt.ScrollPhase.NoScrollPhase
+            or event.pointingDevice().type() == QInputDevice.DeviceType.TouchPad
             or event.modifiers() != Qt.KeyboardModifier.NoModifier
         ):
             super().wheelEvent(event)
