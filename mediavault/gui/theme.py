@@ -22,8 +22,9 @@ ORGANIZATION = "MediaVault"
 APPLICATION = "MediaTracker"
 SETTINGS_KEY = "appearance/theme"
 
-# Segoe UI on Windows; Linux distros use the first family they have installed.
-FONT_FAMILIES = ("Segoe UI", "Noto Sans", "Ubuntu", "Cantarell", "DejaVu Sans")
+# Segoe UI on Windows; elsewhere the bundled Noto fonts (see ``load_bundled_fonts``)
+# give the same text and symbol glyphs on every distro.
+FONT_FAMILIES = ("Segoe UI", "Noto Sans", "Noto Sans Symbols", "Noto Sans Symbols 2")
 
 # QSS-only brush; keys used with QColor (wheel, QPalette, splash) stay plain colors.
 _NEON_GRADIENT = (
@@ -419,7 +420,8 @@ def build_qpalette(name: str) -> QPalette:
     """Return a QPalette for native dialogs and popups, matching the theme colors."""
     colors = PALETTES.get(name, PALETTES["dark"])
     role = QPalette.ColorRole
-    palette = QPalette()
+    # Derive Light/Mid/Dark/Shadow from the theme, not from the system palette.
+    palette = QPalette(QColor(colors["surface_alt"]), QColor(colors["bg"]))
     for color_role, key in (
         (role.Window, "bg"),
         (role.WindowText, "text"),

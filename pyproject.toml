@@ -30,4 +30,4 @@ select = ["E4", "E7", "E9", "F", "I", "B", "UP", "DTZ"]
 include = ["mediavault*"]
 
 [tool.setuptools.package-data]
-mediavault = ["assets/*"]
+mediavault = ["assets/*", "assets/fonts/*"]
