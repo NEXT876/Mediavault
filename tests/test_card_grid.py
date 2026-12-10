@@ -182,3 +182,46 @@ def test_wheel_notch_scrolls_about_one_card_row(app):
     step = CardGrid().verticalScrollBar().singleStep()
     notch = step * QApplication.wheelScrollLines()
     assert CARD_HEIGHT - 3 <= notch <= CARD_HEIGHT + CardGrid.GRID_SPACING
+
+
+def _wheel(angle_y, pixel_y=0, phase=Qt.ScrollPhase.NoScrollPhase):
+    from PyQt6.QtCore import QPoint, QPointF
+    from PyQt6.QtGui import QWheelEvent
+
+    pos = QPointF(10, 10)
+    return QWheelEvent(
+        pos,
+        pos,
+        QPoint(0, pixel_y),
+        QPoint(0, angle_y),
+        Qt.MouseButton.NoButton,
+        NONE,
+        phase,
+        False,
+    )
+
+
+def test_wheel_notches_glide_and_add_up(app):
+    grid = CardGrid()
+    bar = grid.verticalScrollBar()
+    bar.setRange(0, 5000)
+    row = bar.singleStep() * QApplication.wheelScrollLines()
+    grid.wheelEvent(_wheel(-120))
+    grid.wheelEvent(_wheel(-120))
+    assert bar.value() < 2 * row  # still gliding, not jumped
+    assert grid._wheel_anim.endValue() == 2 * row
+
+
+def test_mouse_wheel_with_pixel_delta_still_glides(app):
+    # Wayland reports a pixelDelta for plain mouse wheels as well.
+    grid = CardGrid()
+    grid.verticalScrollBar().setRange(0, 5000)
+    grid.wheelEvent(_wheel(-120, pixel_y=-40))
+    assert grid._wheel_anim.endValue() is not None
+
+
+def test_touchpad_scrolling_is_not_animated(app):
+    grid = CardGrid()
+    grid.verticalScrollBar().setRange(0, 5000)
+    grid.wheelEvent(_wheel(-120, pixel_y=-40, phase=Qt.ScrollPhase.ScrollUpdate))
+    assert grid._wheel_anim.endValue() is None
