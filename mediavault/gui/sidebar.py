@@ -10,12 +10,20 @@ the folder sync button.
 """
 
 from PyQt6.QtCore import Qt, pyqtSignal
-from PyQt6.QtWidgets import QLabel, QPushButton, QVBoxLayout, QWidget
+from PyQt6.QtWidgets import (
+    QLabel,
+    QPushButton,
+    QScrollArea,
+    QVBoxLayout,
+    QWidget,
+)
 
 from mediavault.gui.collapsible import CollapsibleSection
 from mediavault.gui.theme import THEME_LABELS
 from mediavault.gui.widgets import button, hint_label
 from mediavault.models import MediaType
+
+SCROLLBAR_WIDTH = 10  # QScrollBar:vertical width in theme.py
 
 _THEME_ICONS = {"dark": "☾", "light": "☀", "neon": "✦"}
 
@@ -91,9 +99,31 @@ class Sidebar(QWidget):
         # Plain QWidget subclasses ignore stylesheet backgrounds without this.
         self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
         self.setFixedWidth(250)
-        layout = QVBoxLayout(self)
-        layout.setContentsMargins(16, 22, 16, 22)
+        outer = QVBoxLayout(self)
+        # Right margin is shared with the scroll bar, see _fit_scrollbar.
+        outer.setContentsMargins(16, 22, 16 - SCROLLBAR_WIDTH, 22)
+        outer.setSpacing(6)
+
+        # The sections scroll when they outgrow the window (e.g. an open web
+        # import); the buttons at the bottom stay pinned.
+        nav = QWidget()
+        layout = QVBoxLayout(nav)
         layout.setSpacing(6)
+        self._nav_layout = layout
+        self._scroll = QScrollArea()
+        self._scroll.setWidget(nav)
+        nav.setAutoFillBackground(False)  # setWidget turns it on; keep the sidebar color
+        self._scroll.setWidgetResizable(True)
+        self._scroll.setHorizontalScrollBarPolicy(
+            Qt.ScrollBarPolicy.ScrollBarAlwaysOff
+        )
+        self._scroll.verticalScrollBar().rangeChanged.connect(self._fit_scrollbar)
+        self._fit_scrollbar(0, 0)
+        outer.addWidget(self._scroll, 1)
+        bottom = QVBoxLayout()
+        bottom.setContentsMargins(0, 0, SCROLLBAR_WIDTH, 0)
+        bottom.setSpacing(6)
+        outer.addLayout(bottom)
 
         title = QLabel("MediaVault")
         title.setObjectName("AppTitle")
@@ -162,14 +192,19 @@ class Sidebar(QWidget):
         layout.addWidget(self._btn_wheel)
 
         layout.addStretch()
-        self._add(layout, "⚙  Config wechseln", self.config_requested)
-        self._btn_theme = self._add(layout, "", self.theme_requested)
+        self._add(bottom, "⚙  Config wechseln", self.config_requested)
+        self._btn_theme = self._add(bottom, "", self.theme_requested)
 
         btn_new = button(
             "+  Neuer Eintrag", "primary", self.new_requested.emit, cursor=True
         )
         btn_new.setFixedHeight(40)
-        layout.addWidget(btn_new)
+        bottom.addWidget(btn_new)
+
+    def _fit_scrollbar(self, _minimum: int, maximum: int) -> None:
+        """Let the scroll bar take the right margin only while it is shown."""
+        right = 0 if maximum > 0 else SCROLLBAR_WIDTH
+        self._nav_layout.setContentsMargins(0, 0, right, 0)
 
     def _add(self, layout: QVBoxLayout, text: str, signal: pyqtSignal) -> QPushButton:
         """Add a navigation button that emits ``signal`` when clicked."""
