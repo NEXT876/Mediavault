@@ -36,7 +36,7 @@ def test_app_version_matches_pyproject():
     expected = tomllib.loads(pyproject.read_text(encoding="utf-8"))["project"][
         "version"
     ]
-    assert app_version() == expected == "1.0.0"
+    assert app_version() == expected == "1.1.0"
 
 
 def test_run_self_test_succeeds_and_writes_log(tmp_path):
@@ -48,5 +48,11 @@ def test_run_self_test_succeeds_and_writes_log(tmp_path):
         for line in log_file.read_text(encoding="utf-8").splitlines()
         if line.strip()
     ]
-    assert len(lines) == 5
+    assert len(lines) == 6
     assert all(line.startswith("OK: ") for line in lines), lines
+
+
+def test_bundled_fonts_ship_with_license():
+    fonts = asset_path("fonts")
+    assert len(list(fonts.glob("*.ttf"))) == 4
+    assert (fonts / "OFL.txt").is_file()
