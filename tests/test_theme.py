@@ -108,3 +108,18 @@ def test_stylesheet_uses_only_the_type_scale():
     for name in PALETTES:
         sizes = set(re.findall(r"font-size:\s*([^;]+);", build_stylesheet(name)))
         assert sizes <= set(TYPE_SCALE.values()), sizes
+
+
+@pytest.mark.parametrize("name", list(PALETTES))
+def test_qpalette_does_not_inherit_system_colors(app, name):
+    # Derived roles (Light/Dark/Mid) must come from the theme, not the OS palette.
+    from PyQt6.QtGui import QPalette
+
+    colors = PALETTES[name]
+    palette = build_qpalette(name)
+    assert palette.color(QPalette.ColorRole.Window) == QColor(colors["bg"])
+    assert palette.color(QPalette.ColorRole.Button) == QColor(colors["surface_alt"])
+    reference = QPalette(QColor(colors["surface_alt"]), QColor(colors["bg"]))
+    roles = QPalette.ColorRole
+    for role in (roles.Light, roles.Dark, roles.Shadow):
+        assert palette.color(role) == reference.color(role)

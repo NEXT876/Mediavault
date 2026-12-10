@@ -12,7 +12,16 @@ from importlib import metadata
 from pathlib import Path
 
 from PyQt6.QtCore import QCoreApplication, Qt, QTimer
-from PyQt6.QtGui import QColor, QFont, QIcon, QImage, QImageWriter, QPainter, QPixmap
+from PyQt6.QtGui import (
+    QColor,
+    QFont,
+    QFontDatabase,
+    QIcon,
+    QImage,
+    QImageWriter,
+    QPainter,
+    QPixmap,
+)
 from PyQt6.QtWidgets import QApplication, QSplashScreen
 
 from mediavault import media_preview
@@ -36,6 +45,22 @@ def asset_path(name: str) -> Path:
     return base / "mediavault" / "assets" / name
 
 
+def load_bundled_fonts() -> int:
+    """Register the bundled Noto fonts so Linux/macOS render like Windows.
+
+    Skipped on Windows, where Segoe UI and its symbol fallbacks already exist.
+
+    Returns:
+        The number of font files that were registered.
+    """
+    if sys.platform == "win32":
+        return 0
+    loaded = 0
+    for font_file in sorted(asset_path("fonts").glob("*.ttf")):
+        loaded += QFontDatabase.addApplicationFont(str(font_file)) >= 0
+    return loaded
+
+
 def run_self_test(log_path: str | None = None) -> int:
     """Verify bundled runtime capabilities (icon, image formats, OpenCV, plugins).
 
@@ -56,6 +81,9 @@ def run_self_test(log_path: str | None = None) -> int:
     icon_file = asset_path("icon.png")
     icon_ok = icon_file.is_file() and not QIcon(str(icon_file)).isNull()
     record(icon_ok, "icon", str(icon_file))
+
+    fonts = load_bundled_fonts()
+    record(sys.platform == "win32" or fonts == 4, "bundled-fonts", f"{fonts} loaded")
 
     formats = {bytes(fmt).lower() for fmt in QImageWriter.supportedImageFormats()}
     required_formats = {b"webp", b"jpeg", b"png"}
@@ -199,6 +227,7 @@ def main() -> None:
 
     app = QApplication(sys.argv)
     app.setStyle("Fusion")
+    load_bundled_fonts()
     icon_file = asset_path("icon.png")
     if icon_file.is_file():
         app.setWindowIcon(QIcon(str(icon_file)))
