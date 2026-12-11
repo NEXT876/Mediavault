@@ -128,3 +128,16 @@ def test_folder_sync_button_for_every_config_with_a_folder(sidebar, ai):
     assert not sidebar._btn_sync.isHidden()
     sidebar.set_mode(ai=ai, has_folder=False)
     assert sidebar._btn_sync.isHidden()
+
+
+def test_open_web_import_keeps_bottom_buttons_in_place(sidebar):
+    sidebar.set_plugins([(f"p{i}", f"Plugin {i}") for i in range(6)])
+    sidebar.resize(250, 600)
+    sidebar.show()
+    sidebar._online_section.set_expanded(False, persist=False)
+    QApplication.processEvents()
+    bottom = sidebar._btn_theme.geometry()
+    sidebar._online_section.set_expanded(True, persist=False)
+    QApplication.processEvents()
+    assert sidebar._btn_theme.geometry() == bottom
+    assert bottom.bottom() < sidebar.height()
