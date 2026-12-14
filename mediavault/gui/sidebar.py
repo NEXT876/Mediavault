@@ -11,6 +11,7 @@ the folder sync button.
 
 from PyQt6.QtCore import Qt, pyqtSignal
 from PyQt6.QtWidgets import (
+    QHBoxLayout,
     QLabel,
     QPushButton,
     QScrollArea,
@@ -102,13 +103,13 @@ class Sidebar(QWidget):
         outer = QVBoxLayout(self)
         # Right margin is shared with the scroll bar, see _fit_scrollbar.
         outer.setContentsMargins(16, 22, 16 - SCROLLBAR_WIDTH, 22)
-        outer.setSpacing(6)
+        outer.setSpacing(2)
 
         # The sections scroll when they outgrow the window (e.g. an open web
         # import); the buttons at the bottom stay pinned.
         nav = QWidget()
         layout = QVBoxLayout(nav)
-        layout.setSpacing(6)
+        layout.setSpacing(2)
         self._nav_layout = layout
         self._scroll = QScrollArea()
         self._scroll.setWidget(nav)
@@ -122,7 +123,7 @@ class Sidebar(QWidget):
         outer.addWidget(self._scroll, 1)
         bottom = QVBoxLayout()
         bottom.setContentsMargins(0, 0, SCROLLBAR_WIDTH, 0)
-        bottom.setSpacing(6)
+        bottom.setSpacing(8)
         outer.addLayout(bottom)
 
         title = QLabel("MediaVault")
@@ -131,7 +132,7 @@ class Sidebar(QWidget):
         subtitle.setObjectName("AppSubtitle")
         layout.addWidget(title)
         layout.addWidget(subtitle)
-        layout.addSpacing(12)
+        layout.addSpacing(6)
 
         layout.addWidget(_section_label("ANSICHTEN"))
         self._view_buttons = {
@@ -164,13 +165,21 @@ class Sidebar(QWidget):
         self._lbl_last_sync = _hint_label()
         layout.addWidget(self._lbl_last_sync)
 
-        layout.addWidget(_section_label("ZUFALL (LOKAL)"))
-        self._add_random(layout, "⚄  Normal", smart=False, global_pool=False)
-        self._add_random(layout, "⚖  Smart", smart=True, global_pool=False)
-        layout.addWidget(_section_label("ZUFALL (GLOBAL)"))
-        self._add_random(layout, "◍  Alles", smart=False, global_pool=True)
-        self._add_random(layout, "⚖◍  Alles Smart", smart=True, global_pool=True)
-        self._add(layout, "▸  Aus Gruppen", self.group_random_requested)
+        # Normal and smart side by side, one row per pool, to keep the column short.
+        layout.addWidget(_section_label("ZUFALL"))
+        for global_pool, text, tip in (
+            (False, "⚄  Ansicht", "aus der aktuellen Ansicht"),
+            (True, "◍  Alles", "aus der ganzen Bibliothek"),
+        ):
+            row = QHBoxLayout()
+            row.setSpacing(4)
+            self._add_random(row, text, False, global_pool, f"Zufällig {tip}")
+            self._add_random(
+                row, "⚖  Smart", True, global_pool,
+                f"Zufällig {tip}, gewichtet nach Score",
+            )
+            layout.addLayout(row)
+        self._add(layout, "☰  Aus Gruppen", self.group_random_requested)
 
         # Collapsed by default; the open/closed state is remembered.
         self._online_section = CollapsibleSection(
@@ -192,8 +201,14 @@ class Sidebar(QWidget):
         layout.addWidget(self._btn_wheel)
 
         layout.addStretch()
-        self._add(bottom, "⚙  Config wechseln", self.config_requested)
-        self._btn_theme = self._add(bottom, "", self.theme_requested)
+        config_row = QHBoxLayout()
+        config_row.setSpacing(4)
+        self._add(config_row, "⚙  Config wechseln", self.config_requested)
+        self._btn_theme = self._add(config_row, "", self.theme_requested)
+        self._btn_theme.setProperty("iconOnly", True)
+        self._btn_theme.setFixedWidth(36)
+        config_row.setStretch(0, 1)
+        bottom.addLayout(config_row)
 
         btn_new = button(
             "+  Neuer Eintrag", "primary", self.new_requested.emit, cursor=True
@@ -206,7 +221,7 @@ class Sidebar(QWidget):
         right = 0 if maximum > 0 else SCROLLBAR_WIDTH
         self._nav_layout.setContentsMargins(0, 0, right, 0)
 
-    def _add(self, layout: QVBoxLayout, text: str, signal: pyqtSignal) -> QPushButton:
+    def _add(self, layout: QVBoxLayout | QHBoxLayout, text: str, signal: pyqtSignal) -> QPushButton:
         """Add a navigation button that emits ``signal`` when clicked."""
         btn = _nav_button(text)
         btn.clicked.connect(lambda _=False: signal.emit())
@@ -214,10 +229,16 @@ class Sidebar(QWidget):
         return btn
 
     def _add_random(
-        self, layout: QVBoxLayout, text: str, smart: bool, global_pool: bool
+        self,
+        layout: QHBoxLayout,
+        text: str,
+        smart: bool,
+        global_pool: bool,
+        tooltip: str,
     ) -> None:
         """Add a button that requests a random pick with this pool and weighting."""
         btn = _nav_button(text)
+        btn.setToolTip(tooltip)
         btn.clicked.connect(
             lambda _=False: self.random_requested.emit(smart, global_pool)
         )
@@ -303,6 +324,8 @@ class Sidebar(QWidget):
         self._btn_downloads.setVisible(has_jobs)
 
     def set_theme(self, name: str, next_name: str) -> None:
-        """Label the theme toggle with the active theme; the tooltip names the next."""
-        self._btn_theme.setText(f"{_THEME_ICONS[name]}  {THEME_LABELS[name]}")
-        self._btn_theme.setToolTip(f"Klicken für {THEME_LABELS[next_name]}")
+        """Show the active theme's icon; the tooltip names it and the next one."""
+        self._btn_theme.setText(_THEME_ICONS[name])
+        self._btn_theme.setToolTip(
+            f"{THEME_LABELS[name]} – klicken für {THEME_LABELS[next_name]}"
+        )

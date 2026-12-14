@@ -118,8 +118,8 @@ def test_set_plugins_keeps_section_hidden_in_ai_mode(sidebar):
 def test_theme_button_shows_the_active_theme(sidebar):
     sidebar.set_theme("neon", "dark")
 
-    assert "Neon-Theme" in sidebar._btn_theme.text()
-    assert "Dunkles Theme" in sidebar._btn_theme.toolTip()
+    assert sidebar._btn_theme.text() == "✦"
+    assert sidebar._btn_theme.toolTip() == "Neon-Theme – klicken für Dunkles Theme"
 
 
 @pytest.mark.parametrize("ai", [False, True])
@@ -141,3 +141,13 @@ def test_open_web_import_keeps_bottom_buttons_in_place(sidebar):
     QApplication.processEvents()
     assert sidebar._btn_theme.geometry() == bottom
     assert bottom.bottom() < sidebar.height()
+
+
+def test_fits_a_720px_window_with_web_import_open(sidebar):
+    sidebar.set_plugins([("a", "Rule34"), ("b", "Demo")])
+    sidebar.set_mode(ai=False, has_folder=True)
+    sidebar._online_section.set_expanded(True, persist=False)
+    sidebar.resize(250, 720)
+    sidebar.show()
+    QApplication.processEvents()
+    assert sidebar._scroll.verticalScrollBar().maximum() == 0

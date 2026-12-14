@@ -37,7 +37,7 @@ def test_collapsed_by_default(app, settings):
 
     assert not section.is_expanded()
     assert not button.isVisible()
-    assert section.header.text().startswith("▸")
+    assert section.header.text().endswith("▸")
 
 
 def test_clicking_the_header_toggles_and_persists(app, settings):
@@ -48,7 +48,7 @@ def test_clicking_the_header_toggles_and_persists(app, settings):
 
     assert section.is_expanded()
     assert button.isVisible()
-    assert section.header.text().startswith("▾")
+    assert section.header.text().endswith("▾")
     assert settings.value(KEY) in (True, "true")
 
     section.header.click()

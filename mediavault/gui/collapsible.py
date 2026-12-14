@@ -54,7 +54,7 @@ class CollapsibleSection(QWidget):
 
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
-        layout.setSpacing(6)
+        layout.setSpacing(2)
 
         self.header = QPushButton()
         self.header.setObjectName("SectionToggle")
@@ -65,7 +65,7 @@ class CollapsibleSection(QWidget):
         self.body = QWidget()
         self.body_layout = QVBoxLayout(self.body)
         self.body_layout.setContentsMargins(0, 0, 0, 0)
-        self.body_layout.setSpacing(6)
+        self.body_layout.setSpacing(2)
         layout.addWidget(self.body)
 
         stored = self._settings.value(settings_key, expanded)
@@ -93,7 +93,8 @@ class CollapsibleSection(QWidget):
         self.header.setChecked(expanded)
         self.header.blockSignals(False)
         arrow = ARROW_OPEN if expanded else ARROW_CLOSED
-        self.header.setText(f"{arrow}  {self._title}")
+        # Arrow after the title, so the title lines up with the other headings.
+        self.header.setText(f"{self._title}  {arrow}")
         self.header.setToolTip("Zuklappen" if expanded else "Aufklappen")
         self.body.setVisible(expanded)
         if persist:
