@@ -244,13 +244,14 @@ QPushButton[variant="ghost"]:hover {
 
 QPushButton[nav="true"] {
     text-align: left;
-    padding: 9px 12px;
+    padding: 7px 12px;
     background-color: transparent;
     border: 1px solid transparent;
     border-radius: 8px;
     color: $text_muted;
     font-weight: 600;
 }
+QPushButton[nav="true"][iconOnly="true"] { text-align: center; padding: 7px 0; }
 QPushButton[nav="true"]:hover { background-color: $hover; color: $text; }
 QPushButton[nav="true"]:checked {
     background-color: $nav_active_bg;
