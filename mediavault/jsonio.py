@@ -30,7 +30,9 @@ def write_json_atomic(
     fd = os.open(
         tmp_path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600 if private else 0o666
     )
-    with os.fdopen(fd, "w", encoding="utf-8") as f:
+    # Lone surrogates (Linux file names that are no valid UTF-8) become JSON
+    # escapes like "\udce9", which json.load turns back into the same name.
+    with os.fdopen(fd, "w", encoding="utf-8", errors="backslashreplace") as f:
         json.dump(data, f, ensure_ascii=False, indent=indent)
         f.flush()
         os.fsync(f.fileno())

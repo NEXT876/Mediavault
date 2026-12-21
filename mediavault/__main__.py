@@ -11,7 +11,7 @@ import tempfile
 from importlib import metadata
 from pathlib import Path
 
-from PyQt6.QtCore import QCoreApplication, Qt, QTimer
+from PyQt6.QtCore import QCoreApplication, QLockFile, Qt, QTimer
 from PyQt6.QtGui import (
     QColor,
     QFont,
@@ -22,10 +22,10 @@ from PyQt6.QtGui import (
     QPainter,
     QPixmap,
 )
-from PyQt6.QtWidgets import QApplication, QSplashScreen
+from PyQt6.QtWidgets import QApplication, QMessageBox, QSplashScreen
 
 from mediavault import media_preview
-from mediavault.config import setup_logging
+from mediavault.config import APP_DIR, setup_logging
 from mediavault.gui.main_window import MainWindow
 from mediavault.gui.theme import FONT_FAMILIES, ThemeManager
 from mediavault.plugins import default_plugin_root
@@ -199,6 +199,19 @@ def _build_splash_pixmap(colors: dict[str, str]) -> QPixmap:
     return pixmap
 
 
+def acquire_instance_lock(folder: str) -> QLockFile | None:
+    """Lock ``folder`` for this process, or return None if another one holds it.
+
+    Two running instances would overwrite each other's databases. The lock of a
+    crashed process is taken over. The caller must keep the returned object.
+    """
+    lock = QLockFile(str(Path(folder) / "mediavault.lock"))
+    lock.setStaleLockTime(0)  # the app may run for days; only a dead owner is stale
+    if lock.tryLock(100) or lock.error() != QLockFile.LockError.LockFailedError:
+        return lock  # an unwritable folder must not prevent the start
+    return None
+
+
 def main() -> None:
     """Start the Qt application with the stored theme and a splash screen.
 
@@ -234,6 +247,12 @@ def main() -> None:
     font = app.font()
     font.setFamilies(FONT_FAMILIES)
     app.setFont(font)
+
+    # Held until the process ends.
+    instance_lock = acquire_instance_lock(APP_DIR)
+    if instance_lock is None:
+        QMessageBox.warning(None, "MediaVault", "MediaVault läuft bereits.")
+        sys.exit(1)
 
     theme = ThemeManager()
     theme.apply(app)

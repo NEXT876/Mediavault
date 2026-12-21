@@ -28,6 +28,7 @@ CARD_WIDTH = 200
 CARD_HEIGHT = 270
 IMAGE_SIZE = 176
 IMAGE_RADIUS = 10
+DETAIL_IMAGE_SIZE = 320
 
 
 def button(
@@ -125,6 +126,9 @@ class MediaCard(QFrame):
     The card only reports mouse input; the grid decides what it means for the
     selection.
 
+    Attributes:
+        preview_key: Media path of the preview shown, None for the placeholder.
+
     Signals:
         clicked(MediaItem, KeyboardModifiers): Released without dragging.
         double_clicked(MediaItem): Double-clicked with the left button.
@@ -155,7 +159,6 @@ class MediaCard(QFrame):
         self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
         self.setAttribute(Qt.WidgetAttribute.WA_Hover, True)
         self.setProperty("selected", "false")
-        self.setToolTip(entry.title)
 
         layout = QVBoxLayout(self)
         layout.setContentsMargins(10, 10, 10, 10)
@@ -166,6 +169,7 @@ class MediaCard(QFrame):
         self.img_lbl.setFixedSize(IMAGE_SIZE, IMAGE_SIZE)
         self.img_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.img_lbl.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
+        self.preview_key: str | None = None
         self.set_pixmap(pixmap)
         layout.addWidget(self.img_lbl, alignment=Qt.AlignmentFlag.AlignHCenter)
 
@@ -175,20 +179,13 @@ class MediaCard(QFrame):
         self.title_lbl.setAttribute(
             Qt.WidgetAttribute.WA_TransparentForMouseEvents, True
         )
-        self.title_lbl.setText(
-            self.title_lbl.fontMetrics().elidedText(
-                entry.title, Qt.TextElideMode.ElideRight, IMAGE_SIZE
-            )
-        )
-        self.title_lbl.setToolTip(entry.title)
         layout.addWidget(self.title_lbl)
 
         bottom = QHBoxLayout()
         bottom.setSpacing(6)
 
-        self.score_lbl = QLabel(f"Score {entry.score}")
+        self.score_lbl = QLabel()
         self.score_lbl.setObjectName("ScoreBadge")
-        self.score_lbl.setProperty("tier", score_tier(entry.score))
         self.score_lbl.setAttribute(
             Qt.WidgetAttribute.WA_TransparentForMouseEvents, True
         )
@@ -196,18 +193,11 @@ class MediaCard(QFrame):
 
         bottom.addStretch()
 
-        group_text = entry.group or "Ohne Gruppe"
         self.group_lbl = QLabel()
         self.group_lbl.setObjectName("CardGroup")
         self.group_lbl.setAttribute(
             Qt.WidgetAttribute.WA_TransparentForMouseEvents, True
         )
-        self.group_lbl.setText(
-            self.group_lbl.fontMetrics().elidedText(
-                group_text, Qt.TextElideMode.ElideRight, 82
-            )
-        )
-        self.group_lbl.setToolTip(group_text)
         bottom.addWidget(self.group_lbl)
         layout.addLayout(bottom)
 
@@ -223,6 +213,34 @@ class MediaCard(QFrame):
         self.selection_badge.move(12, 12)
         self.selection_badge.hide()
         self.selection_badge.raise_()
+
+        self._shown: tuple[str, int, str] | None = None
+        self.refresh()
+
+    def refresh(self) -> None:
+        """Show the entry's title, score and group, which may change in place."""
+        entry = self.entry
+        state = (entry.title, entry.score, entry.group)
+        if state == self._shown:
+            return
+        self._shown = state
+        self.setToolTip(entry.title)
+        self.title_lbl.setText(
+            self.title_lbl.fontMetrics().elidedText(
+                entry.title, Qt.TextElideMode.ElideRight, IMAGE_SIZE
+            )
+        )
+        self.title_lbl.setToolTip(entry.title)
+        self.score_lbl.setText(f"Score {entry.score}")
+        self.score_lbl.setProperty("tier", score_tier(entry.score))
+        repolish(self.score_lbl)
+        group_text = entry.group or "Ohne Gruppe"
+        self.group_lbl.setText(
+            self.group_lbl.fontMetrics().elidedText(
+                group_text, Qt.TextElideMode.ElideRight, 82
+            )
+        )
+        self.group_lbl.setToolTip(group_text)
 
     def set_pixmap(self, pixmap: QPixmap | None) -> None:
         """Show a preview, or the "Kein Vorschaubild" placeholder when there is none."""

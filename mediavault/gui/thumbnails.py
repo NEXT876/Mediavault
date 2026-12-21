@@ -58,7 +58,7 @@ def cache_path(entry: MediaItem, scope: str = "") -> str:
     key = cache_key(entry, scope)
     if not key:
         return ""
-    digest = hashlib.sha1(key.encode("utf-8")).hexdigest()
+    digest = hashlib.sha1(key.encode("utf-8", "surrogatepass")).hexdigest()
     return os.path.join(CACHE_DIR, f"{digest}.webp")
 
 

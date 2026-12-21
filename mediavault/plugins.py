@@ -15,7 +15,9 @@ import importlib.util
 import json
 import logging
 import sys
+import time
 from collections.abc import Callable
+from concurrent.futures import FIRST_COMPLETED, Future, ThreadPoolExecutor, wait
 from pathlib import Path
 from typing import Any, Protocol
 
@@ -38,6 +40,8 @@ def default_plugin_root() -> Path:
 
 PLUGIN_ROOT = default_plugin_root()
 PRIVATE = "private"
+_PREVIEW_THREADS = 8
+_PREVIEW_STALL = 45.0
 
 
 class PluginError(Exception):
@@ -263,16 +267,43 @@ def run_fetch(
             posts.append(item)
     result.posts = posts
 
+    return result, _load_previews(plugin, posts, default_preview)
+
+
+def _load_previews(
+    plugin: ImportPlugin,
+    posts: list[RemotePost],
+    default_preview: Callable[[str], bytes | None],
+) -> dict[str, bytes]:
+    """Load the posts' thumbnails in parallel and return them by post ID.
+
+    Gives up on the rest when none arrived for :data:`_PREVIEW_STALL` seconds,
+    so a dead preview server cannot block the import for hours.
+    """
     custom = getattr(plugin, "fetch_preview", None)
+
+    def load(post: RemotePost) -> bytes | None:
+        """Return one thumbnail from the plugin or the default loader."""
+        return custom(post) if callable(custom) else default_preview(post.preview_url)
+
     previews: dict[str, bytes] = {}
-    for item in posts:
-        try:
-            data = (
-                custom(item) if callable(custom) else default_preview(item.preview_url)
-            )
-        except Exception:  # noqa: BLE001 - a missing thumbnail is not worth failing for
-            logger.warning("Preview of %s failed", plugin.name, exc_info=True)
-            continue
-        if data:
-            previews[item.id] = data
-    return result, previews
+    pool = ThreadPoolExecutor(_PREVIEW_THREADS)
+    try:
+        waiting: dict[Future, str] = {pool.submit(load, p): p.id for p in posts}
+        deadline = time.monotonic() + _PREVIEW_STALL
+        while waiting and (left := deadline - time.monotonic()) > 0:
+            for future in wait(waiting, left, FIRST_COMPLETED).done:
+                post_id = waiting.pop(future)
+                try:
+                    data = future.result()
+                except Exception:  # noqa: BLE001 - a missing thumbnail is not worth failing for
+                    logger.warning("Preview of %s failed", plugin.name, exc_info=True)
+                    continue
+                if data:
+                    previews[post_id] = data
+                    deadline = time.monotonic() + _PREVIEW_STALL
+        if waiting:
+            logger.warning("%d previews of %s skipped", len(waiting), plugin.name)
+    finally:
+        pool.shutdown(wait=False, cancel_futures=True)
+    return previews

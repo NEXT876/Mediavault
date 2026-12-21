@@ -41,7 +41,7 @@ Everything a plugin uses comes from `mediavault.plugins`.
 | `name: str` | yes | – | Button text and dialog titles. |
 | `configure(parent, settings) -> bool` | yes | GUI | Show your settings or search dialog (`parent` is the main window). Change `settings` in place; it is a copy. MediaVault stores it afterwards **whether you return True or False**. `False` means "do not fetch". |
 | `fetch(settings) -> FetchResult` | yes | worker | Return the posts to offer. No Qt calls here. |
-| `fetch_preview(post) -> bytes \| None` | no | worker | Thumbnail bytes. Default: download `post.preview_url`. |
+| `fetch_preview(post) -> bytes \| None` | no | worker | Thumbnail bytes. Default: download `post.preview_url`. Called from several threads at once. |
 | `on_imported(settings, state) -> dict` | no | GUI | Called after a download job finished **without failed files**, with the `state` of the `FetchResult` the job came from. Return the settings to store, e.g. with the newest post remembered. |
 | `migrate(extra) -> dict \| None` | no | GUI | See below. |
 

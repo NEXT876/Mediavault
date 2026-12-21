@@ -12,8 +12,8 @@ turn the image into a ``QPixmap`` on the GUI thread.
 import hashlib
 import logging
 import os
-import pathlib
 import sys
+import urllib.parse
 
 from PyQt6.QtGui import QImage
 
@@ -41,7 +41,10 @@ def get_os_thumbnail(video_path: str) -> str:
         return ""
     try:
         abs_path = os.path.abspath(video_path)
-        uri = pathlib.Path(abs_path).as_uri()
+        # Escape exactly like GLib does, or the hash misses names with "(1)".
+        uri = "file://" + urllib.parse.quote(
+            os.fsencode(abs_path), safe="/!$&'()*+,=:@"
+        )
         hash_md5 = hashlib.md5(uri.encode("utf-8")).hexdigest()
         cache_dir = os.path.expanduser("~/.cache/thumbnails")
         for size in ["large", "normal"]:

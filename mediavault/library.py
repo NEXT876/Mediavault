@@ -14,7 +14,7 @@ scan, the manual folder sync and the tests share one implementation.
 import filecmp
 import logging
 import os
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 
 from mediavault.database import MediaDatabase
 from mediavault.importer import content_hash, import_paths
@@ -26,7 +26,7 @@ from mediavault.models import (
     MediaItem,
     MediaType,
 )
-from mediavault.scanner import IMAGE_EXTS, SKIP_DIRS, VIDEO_EXTS, find_new_media
+from mediavault.scanner import IMAGE_EXTS, VIDEO_EXTS, find_new_media, is_skipped_dir
 from mediavault.volumes import absolute_path, is_inside, path_key, stored_path
 
 logger = logging.getLogger(__name__)
@@ -189,11 +189,19 @@ def index_files(
     return total
 
 
-def scan(db: MediaDatabase, mode: str, location: LibraryRoot) -> ImportResult:
+def scan(
+    db: MediaDatabase,
+    mode: str,
+    location: LibraryRoot,
+    *,
+    exclude: Iterable[str] = (),
+    remove: Callable[[str], None] = os.remove,
+) -> ImportResult:
     """Drop entries whose file is gone, then index every new file of the folder.
 
     Does nothing and returns empty counts while the folder is unavailable, e.g.
-    because the stick is unplugged.
+    because the stick is unplugged. ``exclude`` and ``remove`` are passed to
+    :func:`delete_duplicate_files`.
     """
     if not location.available or not os.path.isdir(location.folder):
         return ImportResult()
@@ -201,12 +209,19 @@ def scan(db: MediaDatabase, mode: str, location: LibraryRoot) -> ImportResult:
     result = index_files(db, find_unindexed(db, mode, location), mode, location)
     result.removed = removed
     if result.duplicates and mode != MODE_AI:
-        result.cleaned = len(delete_duplicate_files(db, mode, location))
+        result.cleaned = len(
+            delete_duplicate_files(db, mode, location, exclude=exclude, remove=remove)
+        )
     return result
 
 
 def delete_duplicate_files(
-    db: MediaDatabase, mode: str, location: LibraryRoot
+    db: MediaDatabase,
+    mode: str,
+    location: LibraryRoot,
+    *,
+    exclude: Iterable[str] = (),
+    remove: Callable[[str], None] = os.remove,
 ) -> list[str]:
     """Delete files of the library folder that are copies of an entry's file.
 
@@ -216,11 +231,25 @@ def delete_duplicate_files(
     :func:`content_hash`. In a MEGA-synced folder a deleted file can be
     restored from MEGA's rubbish bin.
 
+    Args:
+        db: Database of the active config.
+        mode: Config mode, see :func:`media_exts`.
+        location: Where the config's media currently lives.
+        exclude: Folders of other libraries; their files are never deleted,
+            because this database does not know their entries.
+        remove: Deletes one file; raises OSError on failure.
+
     Returns:
         Paths of the deleted files.
     """
     found = find_unindexed(db, mode, location)
-    candidates = [path for paths in found.values() for path in paths]
+    exclude = list(exclude)
+    candidates = [
+        path
+        for paths in found.values()
+        for path in paths
+        if not any(is_inside(path, folder) for folder in exclude)
+    ]
     if not candidates:
         return []
     originals: dict[str, str] = {}
@@ -237,11 +266,10 @@ def delete_duplicate_files(
     for path in candidates:
         try:
             original = originals.get(content_hash(path))
-            same = original is not None and os.path.normcase(
-                os.path.abspath(original)
-            ) != os.path.normcase(os.path.abspath(path))
-            if same and filecmp.cmp(path, original, shallow=False):
-                os.remove(path)
+            # samefile: a symlink or a second spelling of the name is no copy.
+            copy = original is not None and not os.path.samefile(original, path)
+            if copy and filecmp.cmp(path, original, shallow=False):
+                remove(path)
                 deleted.append(path)
                 logger.info("Deleted duplicate %s (copy of %s)", path, original)
         except OSError:
@@ -271,11 +299,44 @@ def entry_files(entry: MediaItem, location: LibraryRoot) -> list[str]:
     return files
 
 
+def paths_in_use(
+    db: MediaDatabase, doomed: Iterable[MediaItem], location: LibraryRoot
+) -> set[str]:
+    """Return the path keys of all files that entries outside ``doomed`` refer to.
+
+    Used before deleting files: a picture can also be the preview of a video.
+    Compare with :func:`volumes.path_key` and the location's volume.
+    """
+    doomed = set(doomed)
+    return {
+        path_key(path, location.volume)
+        for entry in db.snapshot()
+        if entry not in doomed
+        for path in (entry.image_path, entry.video_link)
+        if path
+    }
+
+
+def _is_gone(path: str) -> bool:
+    """Return True only if the file certainly does not exist.
+
+    Other errors, e.g. an I/O error of a cloud mount, say nothing about the
+    file; treating it as deleted would lose its rating.
+    """
+    try:
+        os.stat(path)
+    except (FileNotFoundError, NotADirectoryError, ValueError):
+        return True
+    except OSError:
+        logger.warning("Could not check %s", path, exc_info=True)
+    return False
+
+
 def drop_vanished(db: MediaDatabase, location: LibraryRoot) -> int:
     """Remove entries of the library folder whose file no longer exists.
 
-    Also removes entries an older scan imported from :data:`SKIP_DIRS` (the
-    phone's previews, MEGA's rubbish). Entries outside the folder stay. An
+    Also removes entries an older scan imported from skipped folders (the
+    phone's previews, MEGA's rubbish, a trash folder). Entries outside the folder stay. An
     entry whose file was renamed or moved inside the folder follows its file
     (same content hash), so its rating survives. When
     every file of the folder is missing, nothing is removed: that looks like a
@@ -287,7 +348,6 @@ def drop_vanished(db: MediaDatabase, location: LibraryRoot) -> int:
     if not location.available or not os.path.isdir(location.folder):
         return 0
     folder = os.path.normcase(os.path.abspath(location.folder))
-    skip = {os.path.normcase(name) for name in SKIP_DIRS}
     present, skipped, missing = 0, [], []
     for entry in db.snapshot():
         path = absolute_path(entry.file_path, location.volume)
@@ -296,12 +356,12 @@ def drop_vanished(db: MediaDatabase, location: LibraryRoot) -> int:
         norm = os.path.normcase(os.path.abspath(path))
         if norm == folder:
             continue
-        if skip.intersection(os.path.relpath(norm, folder).split(os.sep)[:-1]):
+        if any(map(is_skipped_dir, os.path.relpath(norm, folder).split(os.sep)[:-1])):
             skipped.append(entry)
-        elif os.path.exists(path):
-            present += 1
-        else:
+        elif _is_gone(path):
             missing.append(entry)
+        else:
+            present += 1
     if missing:
         moved = _follow_moved(db, missing, location)
         present += len(moved)

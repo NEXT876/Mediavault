@@ -42,12 +42,18 @@ from PyQt6.QtWidgets import (
     QWidget,
 )
 
-from mediavault import phone, volumes
+from mediavault import library, phone, volumes
 from mediavault.ai_meta import format_ai_meta, summarize_prompts
 from mediavault.config import create_config, locate, name_in_use, save_configs
 from mediavault.database import MediaDatabase
 from mediavault.gui import file_dialogs
-from mediavault.gui.widgets import button, field_label, hint_label, rounded_pixmap
+from mediavault.gui.widgets import (
+    DETAIL_IMAGE_SIZE,
+    button,
+    field_label,
+    hint_label,
+    rounded_pixmap,
+)
 from mediavault.importer import content_hash
 from mediavault.models import MODE_AI, MODE_NORMAL, MediaItem, MediaType, VaultConfig
 
@@ -151,7 +157,7 @@ class DetailDialog(QDialog):
         img_lbl.setMinimumHeight(330)
         pixmap = self.get_pixmap(self.entry)
         if pixmap and not pixmap.isNull():
-            img_lbl.setPixmap(rounded_pixmap(pixmap, size=320, radius=12))
+            img_lbl.setPixmap(rounded_pixmap(pixmap, size=DETAIL_IMAGE_SIZE, radius=12))
         else:
             img_lbl.setText("Kein Vorschaubild")
         layout.addWidget(img_lbl, alignment=Qt.AlignmentFlag.AlignHCenter)
@@ -374,7 +380,7 @@ class EditDialog(QDialog):
                 layout,
                 "Video-Datei",
                 "Video wählen",
-                "Videos (*.mp4 *.mkv *.avi *.mov *.webm)",
+                library.file_filter(MediaType.VIDEO),
             )
 
         layout.addWidget(field_label("Score (1-100)"))
@@ -434,7 +440,8 @@ class EditDialog(QDialog):
         """Validate the inputs and save the entry.
 
         A title is required; an invalid score falls back to 50 and is clamped to
-        1-100. If the file cannot be hashed, an existing entry keeps its old hash.
+        1-100. If the file cannot be read, e.g. while the stick is unplugged, an
+        entry keeps its old hash as long as it still points at the same file.
         """
         if not self.inp_title.text().strip():
             QMessageBox.warning(self, "Fehler", "Titel ist erforderlich.")
@@ -460,7 +467,9 @@ class EditDialog(QDialog):
         try:
             file_hash = content_hash(media) if media else ""
         except OSError:
-            file_hash = self.entry.content_hash if self.entry else ""
+            file_hash = ""
+        if not file_hash and self.entry and own_file == self.entry.file_path:
+            file_hash = self.entry.content_hash
 
         if self.db.read_only:
             QMessageBox.warning(
@@ -779,7 +788,10 @@ class ConfigDialog(QDialog):
         if config is None:
             return
         old = (config.name, config.mode, config.folder, config.folder_last_sync)
-        if not EditConfigDialog(self, config, self.configs).exec():
+        dlg = EditConfigDialog(self, config, self.configs)
+        accepted = dlg.exec()
+        dlg.deleteLater()
+        if not accepted:
             return
         try:
             save_configs(self.configs, self._current_db_path)

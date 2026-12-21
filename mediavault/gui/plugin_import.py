@@ -14,6 +14,7 @@ hands the job's plugin state back to the plugin (``on_imported``), e.g. so the
 next run only offers newer posts.
 """
 
+import copy
 import logging
 
 from PyQt6.QtCore import QObject, pyqtSignal
@@ -83,13 +84,23 @@ class PluginImport(QObject):
         """
         if self._fetch is not None:
             return
+        stored = config.plugins.get(key, {})
+        before = copy.deepcopy(stored)
         try:
-            proceed, settings = configure_plugin(
-                plugin, self._parent, config.plugins.get(key, {})
-            )
+            proceed, changed = configure_plugin(plugin, self._parent, stored)
         except PluginError as exc:
             QMessageBox.warning(self._parent, plugin.name, str(exc))
             return
+        # A download may have finished while the dialog was open: only take
+        # over what the dialog changed, so its stored state survives.
+        settings = dict(config.plugins.get(key, {}))
+        for name in before.keys() - changed.keys():
+            settings.pop(name, None)
+        settings.update(
+            (name, value)
+            for name, value in changed.items()
+            if name not in before or before[name] != value
+        )
         config.plugins[key] = settings
         try:
             save_configs(configs, config.db_path)
@@ -160,9 +171,11 @@ class PluginImport(QObject):
             QMessageBox.information(self._parent, plugin.name, "Keine neuen Posts.")
             return
         dlg = PreviewDialog(self._parent, plugin.name, result.posts, previews)
-        if not dlg.exec():
-            return
+        accepted = dlg.exec()
         selected = dlg.selected_ids()
+        dlg.deleteLater()
+        if not accepted:
+            return
         if not selected:
             QMessageBox.information(
                 self._parent, plugin.name, "Keine Posts ausgewählt."

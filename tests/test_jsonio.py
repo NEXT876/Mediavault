@@ -42,3 +42,12 @@ def test_a_target_that_stays_locked_raises(tmp_path, monkeypatch):
 
     with pytest.raises(PermissionError):
         jsonio.write_json_atomic(str(path), {"a": 1})
+
+
+def test_file_names_that_are_no_valid_utf8_survive_a_round_trip(tmp_path):
+    name = b"caf\xe9.jpg".decode("utf-8", "surrogateescape")
+    path = tmp_path / "data.json"
+
+    jsonio.write_json_atomic(str(path), {"path": name, "ü": "ä"})
+
+    assert json.loads(path.read_text(encoding="utf-8")) == {"path": name, "ü": "ä"}
