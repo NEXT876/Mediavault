@@ -1,22 +1,24 @@
 """Preview of fetched plugin posts: a thumbnail grid with checkboxes.
 
 All posts start checked; the user picks which ones go to the download queue.
+Clicking a thumbnail opens the full image or video with the system's default
+application, so videos can be watched before they are imported.
 """
 
-from PyQt6.QtCore import Qt
-from PyQt6.QtGui import QPixmap
+from PyQt6.QtCore import QSize, Qt
+from PyQt6.QtGui import QIcon, QPixmap
 from PyQt6.QtWidgets import (
     QCheckBox,
     QDialog,
     QGridLayout,
     QHBoxLayout,
-    QLabel,
     QPushButton,
     QScrollArea,
     QVBoxLayout,
     QWidget,
 )
 
+from mediavault.gui.file_dialogs import open_file
 from mediavault.gui.widgets import button
 from mediavault.models import RemotePost
 
@@ -25,7 +27,8 @@ class PreviewDialog(QDialog):
     """Show fetched posts and let the user pick which ones to download.
 
     Each post is a 160 px thumbnail (or "keine Vorschau") with a checkbox
-    labelled with its ID; the tooltip shows its title or group.
+    labelled with its ID; the tooltip shows its title or group. Clicking the
+    thumbnail opens the full file.
     """
 
     COLUMNS = 4
@@ -93,21 +96,18 @@ class PreviewDialog(QDialog):
 
     def _item(self, post: RemotePost, data: bytes | None) -> QWidget:
         """Build one thumbnail with its selection checkbox, checked by default."""
-        label = QLabel()
-        label.setFixedSize(self.THUMB, self.THUMB)
-        label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        thumb = QPushButton()
+        thumb.setFixedSize(self.THUMB + 8, self.THUMB + 8)
+        thumb.setStyleSheet("padding: 2px;")
+        thumb.setCursor(Qt.CursorShape.PointingHandCursor)
+        thumb.setToolTip("Klicken: in voller Größe öffnen")
+        thumb.clicked.connect(lambda: open_file(post.file_url))
         pixmap = QPixmap()
         if data and pixmap.loadFromData(data):
-            label.setPixmap(
-                pixmap.scaled(
-                    self.THUMB,
-                    self.THUMB,
-                    Qt.AspectRatioMode.KeepAspectRatio,
-                    Qt.TransformationMode.SmoothTransformation,
-                )
-            )
+            thumb.setIcon(QIcon(pixmap))
+            thumb.setIconSize(QSize(self.THUMB, self.THUMB))
         else:
-            label.setText("keine Vorschau")
+            thumb.setText("keine Vorschau")
 
         box = QCheckBox(f"#{post.id}")
         box.setChecked(True)
@@ -117,7 +117,7 @@ class PreviewDialog(QDialog):
         item = QWidget()
         column = QVBoxLayout(item)
         column.setContentsMargins(4, 4, 4, 4)
-        column.addWidget(label)
+        column.addWidget(thumb)
         column.addWidget(box)
         return item
 
