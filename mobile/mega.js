@@ -71,7 +71,8 @@ async function cachePut(cacheName, key, blob, gen) {
 }
 
 // The whole file is held in memory: only for pictures and small videos, larger ones are streamed (streamUrl).
-export async function getFile(node, onProgress, signal) {
+// keep: false for grid thumbnails, which would otherwise store every full image of the library on the phone
+export async function getFile(node, onProgress, signal, { keep = true } = {}) {
   const gen = generation
   const key = './f/' + node.nodeId
   const cached = await cacheGet('mv-files', key)
@@ -87,7 +88,7 @@ export async function getFile(node, onProgress, signal) {
     stream.on('error', reject)
     stream.on('end', () => resolve(new Blob(chunks, { type: mimeType(node.name) })))
   })
-  await cachePut('mv-files', key, blob, gen)
+  if (keep) await cachePut('mv-files', key, blob, gen)
   return blob
 }
 

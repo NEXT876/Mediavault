@@ -20,7 +20,8 @@ and from MediaVault at its next scan).
 - Uploads appear on the PC once the MEGA app has synced, the next time
   MediaVault starts (AI-mode configs only sync on request).
 - The password is never stored on the phone, only the session. "Abmelden"
-  removes the session and all cached files.
+  removes the session and all cached files. Ratings and views that could not
+  be sent yet are lost with it; the phone asks again before deleting them.
 - The stored session gives full access to the MEGA account: treat the phone
   like a logged-in MEGA app. "Abmelden" ends it.
 - MediaVault writes the library's scores, groups, wheel lists and theme to
