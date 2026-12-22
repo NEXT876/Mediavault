@@ -267,6 +267,12 @@ class CardGrid(QScrollArea):
         cols = max(
             1, (available + self.GRID_SPACING) // (CARD_WIDTH + self.GRID_SPACING)
         )
+        # Spread the leftover width between the columns instead of at the right edge.
+        gaps = max(1, cols - 1)
+        spare = (available - cols * CARD_WIDTH) // gaps
+        self._layout.setHorizontalSpacing(
+            min(max(spare, self.GRID_SPACING), 4 * self.GRID_SPACING)
+        )
         if cols == self._cols and not force:
             return
         self._cols = cols

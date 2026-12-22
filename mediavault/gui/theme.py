@@ -12,6 +12,7 @@ such a property call :func:`repolish`.
 widgets reuse for their own UI state.
 """
 
+from pathlib import Path
 from string import Template
 
 from PyQt6.QtCore import QObject, QSettings, pyqtSignal
@@ -293,6 +294,7 @@ QCheckBox::indicator:hover { border-color: $primary; }
 QCheckBox::indicator:checked {
     background-color: $accent;
     border-color: $primary;
+    image: url("$check_icon");
 }
 
 QScrollArea { border: none; background: transparent; }
@@ -414,7 +416,10 @@ QCheckBox::indicator:focus { border-color: $accent; }
 def build_stylesheet(name: str) -> str:
     """Return the QSS for the requested theme, falling back to dark."""
     colors = PALETTES.get(name, PALETTES["dark"])
-    return _STYLESHEET.substitute({**TYPE_SCALE, **colors})
+    # The tick must contrast with the filled box: dark only on the neon gradient.
+    tick = "check_dark.png" if colors is PALETTES["neon"] else "check.png"
+    icon = (Path(__file__).resolve().parent.parent / "assets" / tick).as_posix()
+    return _STYLESHEET.substitute({**TYPE_SCALE, **colors, "check_icon": icon})
 
 
 def build_qpalette(name: str) -> QPalette:

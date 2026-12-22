@@ -88,6 +88,7 @@ def test_cancelled_edit_after_the_detail_view_still_refreshes(monkeypatch):
         recent_picks=[],
         db=None,
         grid=SimpleNamespace(pixmap=None),
+        config=SimpleNamespace(volume_uuid=""),
         _locate=LibraryRoot,
         _open_edit=lambda entry: calls.append("edit"),
         refresh_data=lambda: calls.append("refresh"),

@@ -295,13 +295,18 @@ class MainWindow(QMainWindow):
         layout.setContentsMargins(12, 8, 12, 8)
         layout.setSpacing(8)
 
-        self.btn_sel_all = button("Alle", "ghost", lambda: self.grid.select_all())
+        self.btn_sel_all = button(
+            "Alle auswählen", "ghost", lambda: self.grid.select_all()
+        )
         self.btn_sel_none = button(
-            "Keine", "ghost", lambda: self.grid.clear_selection()
+            "Auswahl aufheben", "ghost", lambda: self.grid.clear_selection()
         )
         self.lbl_sel_count = QLabel()
         self.lbl_sel_count.setObjectName("SelectionCount")
-        self.lbl_hint = QLabel("Shift = Bereich · Ziehen = Rahmen")
+        self.lbl_hint = QLabel(
+            "Klick = auswählen · Doppelklick = öffnen · Shift = Bereich · "
+            "Ziehen = Rahmen"
+        )
         self.lbl_hint.setObjectName("HintLabel")
         self.lbl_hint.setToolTip(
             "Klick toggelt die Auswahl · Shift+Klick wählt einen Bereich · "
@@ -324,9 +329,9 @@ class MainWindow(QMainWindow):
             self.btn_sel_all,
             self.btn_sel_none,
             self.lbl_sel_count,
-            self.lbl_hint,
         ):
             layout.addWidget(widget)
+        layout.addWidget(self.lbl_hint, 1)
         layout.addStretch()
         layout.addWidget(self.btn_convert_mov)
         for widget in self._batch_buttons:
@@ -416,11 +421,12 @@ class MainWindow(QMainWindow):
         self._sync_loading()
 
     def _update_action_bar(self) -> None:
-        """Update the selection counter and enable the batch buttons for a selection."""
+        """Show the counter and batch buttons for a selection, else the mouse hint."""
         count = len(self.grid.selected)
-        self.lbl_sel_count.setText(f"{count} ausgewählt" if count else "Keine Auswahl")
+        self.lbl_sel_count.setText(f"{count} ausgewählt")
+        self.lbl_sel_count.setVisible(count > 0)
         for btn in (*self._batch_buttons, self.btn_sel_none):
-            btn.setEnabled(count > 0)
+            btn.setVisible(count > 0)
         self.btn_sel_all.setEnabled(bool(self.grid.cards))
         self.lbl_hint.setVisible(count == 0)
         has_mov = any(video_convert.is_mov_entry(e) for e in self.grid.selected)
@@ -977,7 +983,12 @@ class MainWindow(QMainWindow):
         self.recent_picks = [e for e in self.recent_picks if e is not entry]
         self.recent_picks = [*self.recent_picks, entry][-RECENT_PICKS:]
         dlg = DetailDialog(
-            self, entry, self.db, self.grid.pixmap, root=self._locate().volume
+            self,
+            entry,
+            self.db,
+            self.grid.pixmap,
+            root=self._locate().volume,
+            preview_file=cache_path(entry, self.config.volume_uuid),
         )
         exec_closable(dlg)  # a click next to the dialog closes it
         dlg.deleteLater()
