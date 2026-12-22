@@ -20,13 +20,12 @@ from PyQt6.QtWidgets import (
     QListWidget,
     QListWidgetItem,
     QMessageBox,
-    QVBoxLayout,
     QWidget,
 )
 
 from mediavault import volumes
 from mediavault.config import create_config, save_configs
-from mediavault.gui.widgets import button, field_label, hint_label
+from mediavault.gui.widgets import button, field_label, form_layout, hint_label
 from mediavault.models import MODE_AI, MODE_NORMAL, VaultConfig
 
 
@@ -74,9 +73,7 @@ class StickDialog(QDialog):
 
     def _build_ui(self) -> None:
         """Build the drive list, the folder picker and the two actions."""
-        layout = QVBoxLayout(self)
-        layout.setContentsMargins(24, 24, 24, 24)
-        layout.setSpacing(10)
+        layout = form_layout(self, 10)
 
         intro = hint_label(
             "Stick einstecken, hier den Medien-Ordner wählen und dann entweder "

@@ -23,7 +23,7 @@ from html import escape
 from typing import Any
 
 from PyQt6.QtCore import QEvent, QEventLoop, QObject, QSize, Qt
-from PyQt6.QtGui import QIcon, QPixmap
+from PyQt6.QtGui import QIcon, QPixmap, QResizeEvent
 from PyQt6.QtWidgets import (
     QApplication,
     QCheckBox,
@@ -48,14 +48,18 @@ from mediavault.config import create_config, locate, name_in_use, save_configs
 from mediavault.database import MediaDatabase
 from mediavault.gui import file_dialogs
 from mediavault.gui.widgets import (
-    DETAIL_IMAGE_SIZE,
+    DETAIL_IMAGE_MIN,
+    FORM_WIDTH,
+    FitImage,
     button,
     field_label,
+    form_layout,
     hint_label,
-    rounded_pixmap,
 )
 from mediavault.importer import content_hash
 from mediavault.models import MODE_AI, MODE_NORMAL, MediaItem, MediaType, VaultConfig
+
+TEXT_MIN_HEIGHT = 56  # two readable lines in the detail view
 
 
 class _OutsideClickCloser(QObject):
@@ -119,6 +123,7 @@ class DetailDialog(QDialog):
         db: MediaDatabase,
         get_pixmap_func: Callable[[MediaItem], QPixmap | None],
         root: str = "",
+        preview_file: str = "",
     ) -> None:
         """Initialize the detail dialog for ``entry``.
 
@@ -128,15 +133,19 @@ class DetailDialog(QDialog):
             db: Database that is saved after ratings and viewings.
             get_pixmap_func: Returns the entry's preview (the grid's cache).
             root: Volume root to resolve relative paths.
+            preview_file: Cached preview on disk, larger than the grid's; used
+                for videos, which have no image file of their own.
         """
         super().__init__(parent)
         self.entry = entry
         self.db = db
+        self.preview_file = preview_file
         self.get_pixmap = get_pixmap_func
         self.root = root
         self.setWindowTitle(entry.title)
         self.setMinimumSize(540, 720)
-        self.resize(560, 760)
+        # Room for the texts, so they do not squeeze the image.
+        self.resize(560, 880 if entry.ai_meta or entry.description else 760)
         self.edit_requested = False
         self._build_ui()
 
@@ -147,20 +156,32 @@ class DetailDialog(QDialog):
         statistics, rating buttons and the edit/close actions; optional parts only
         appear when the entry has them.
         """
-        layout = QVBoxLayout(self)
-        layout.setContentsMargins(24, 24, 24, 24)
-        layout.setSpacing(12)
+        outer = QVBoxLayout(self)
+        outer.setContentsMargins(24, 24, 24, 24)
+        outer.setSpacing(12)
 
-        img_lbl = QLabel()
-        img_lbl.setObjectName("DialogImage")
-        img_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        img_lbl.setMinimumHeight(330)
         pixmap = self.get_pixmap(self.entry)
         if pixmap and not pixmap.isNull():
-            img_lbl.setPixmap(rounded_pixmap(pixmap, size=DETAIL_IMAGE_SIZE, radius=12))
+            source = (
+                volumes.absolute_path(self.entry.image_path, self.root)
+                or self.preview_file
+            )
+            img_lbl = FitImage(pixmap, source)
         else:
-            img_lbl.setText("Kein Vorschaubild")
-        layout.addWidget(img_lbl, alignment=Qt.AlignmentFlag.AlignHCenter)
+            img_lbl = QLabel("Kein Vorschaubild")
+            img_lbl.setObjectName("DialogImage")
+            img_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
+            img_lbl.setMinimumHeight(DETAIL_IMAGE_MIN)
+        # The image takes all extra height; the controls below keep their size.
+        outer.addWidget(img_lbl, 1)
+        controls = QWidget()
+        controls.setMaximumWidth(FORM_WIDTH)
+        centered = QHBoxLayout()
+        centered.addWidget(controls)
+        outer.addLayout(centered)
+        layout = QVBoxLayout(controls)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(12)
 
         title_lbl = QLabel(self.entry.title)
         title_lbl.setObjectName("DialogTitle")
@@ -187,6 +208,7 @@ class DetailDialog(QDialog):
             desc = QTextEdit()
             desc.setReadOnly(True)
             desc.setPlainText(self.entry.description)
+            desc.setMinimumHeight(TEXT_MIN_HEIGHT)
             desc.setMaximumHeight(110)
             layout.addWidget(desc)
 
@@ -195,6 +217,8 @@ class DetailDialog(QDialog):
             if summary:
                 meta_lbl = hint_label(summary, "MutedLabel")
                 layout.addWidget(meta_lbl)
+            prompts = QHBoxLayout()
+            prompts.setSpacing(12)
             for label, key in (
                 ("Prompt", "prompt"),
                 ("Negative Prompt", "negative_prompt"),
@@ -202,18 +226,27 @@ class DetailDialog(QDialog):
                 value = self.entry.ai_meta.get(key, "")
                 if not value:
                     continue
-                layout.addWidget(field_label(label))
+                column = QVBoxLayout()
+                column.addWidget(field_label(label))
                 box = QTextEdit()
                 box.setReadOnly(True)
                 box.setPlainText(value)
+                box.setMinimumHeight(TEXT_MIN_HEIGHT)
                 box.setMaximumHeight(100)
-                layout.addWidget(box)
+                column.addWidget(box)
+                prompts.addLayout(column)
+            layout.addLayout(prompts)
 
         self.lbl_stats = QLabel(self._get_stats_text())
         self.lbl_stats.setObjectName("MutedLabel")
         self.lbl_stats.setAlignment(Qt.AlignmentFlag.AlignCenter)
         layout.addWidget(self.lbl_stats)
 
+        rating_hint = hint_label(
+            "Bewerten: 1 = schlecht (Score −10) … 5 = super (Score +10)"
+        )
+        rating_hint.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        layout.addWidget(rating_hint)
         rating_layout = QHBoxLayout()
         rating_layout.setSpacing(8)
         for rating in range(1, 6):
@@ -230,7 +263,7 @@ class DetailDialog(QDialog):
         buttons = QHBoxLayout()
         buttons.setSpacing(8)
         btn_edit = button(
-            "✎  Manuell bearbeiten",
+            "✎  Bearbeiten",
             "secondary",
             self._trigger_edit,
             cursor=True,
@@ -356,9 +389,7 @@ class EditDialog(QDialog):
 
     def _build_ui(self) -> None:
         """Build the inputs for title, group, description, score and file paths."""
-        layout = QVBoxLayout(self)
-        layout.setContentsMargins(24, 24, 24, 24)
-        layout.setSpacing(10)
+        layout = form_layout(self, 10)
 
         layout.addWidget(field_label("Titel"))
         self.inp_title = QLineEdit()
@@ -372,8 +403,8 @@ class EditDialog(QDialog):
 
         layout.addWidget(field_label("Beschreibung"))
         self.inp_desc = QTextEdit()
-        self.inp_desc.setFixedHeight(120)
-        layout.addWidget(self.inp_desc)
+        self.inp_desc.setMinimumHeight(120)
+        layout.addWidget(self.inp_desc, 1)
 
         if self.entry_type == MediaType.VIDEO:
             self.inp_video = self._path_row(
@@ -393,8 +424,6 @@ class EditDialog(QDialog):
             "Bild wählen",
             "Bilder (*.png *.jpg *.jpeg *.bmp *.webp)",
         )
-
-        layout.addStretch()
 
         buttons = QHBoxLayout()
         buttons.setSpacing(8)
@@ -563,9 +592,7 @@ class GroupRandomDialog(QDialog):
 
     def _build_ui(self) -> None:
         """Build group checkboxes, type selection and action buttons."""
-        layout = QVBoxLayout(self)
-        layout.setContentsMargins(24, 24, 24, 24)
-        layout.setSpacing(12)
+        layout = form_layout(self, 12)
 
         layout.addWidget(field_label("Gruppen"))
 
@@ -587,8 +614,18 @@ class GroupRandomDialog(QDialog):
         button_row = QHBoxLayout()
         button_row.setSpacing(8)
         btn_cancel = button("Abbrechen", "ghost", self.reject)
-        btn_normal = button("⚄  Normal", "secondary", lambda: self._execute(False))
-        btn_smart = button("⚖  Smart", "primary", lambda: self._execute(True))
+        btn_normal = button(
+            "⚄  Zufällig",
+            "secondary",
+            lambda: self._execute(False),
+            tooltip="Alle Einträge haben die gleiche Chance",
+        )
+        btn_smart = button(
+            "⚖  Smart",
+            "primary",
+            lambda: self._execute(True),
+            tooltip="Gut bewertete und lange nicht gesehene Einträge kommen öfter",
+        )
         button_row.addWidget(btn_cancel)
         button_row.addStretch()
         button_row.addWidget(btn_normal)
@@ -666,9 +703,7 @@ class ConfigDialog(QDialog):
 
     def _build_ui(self, current_db_path: str) -> None:
         """Build the config list, the create form and the action buttons."""
-        layout = QVBoxLayout(self)
-        layout.setContentsMargins(24, 24, 24, 24)
-        layout.setSpacing(10)
+        layout = form_layout(self, 10)
 
         layout.addWidget(field_label("Bestehende Configs"))
         self.list_configs = QListWidget()
@@ -728,7 +763,7 @@ class ConfigDialog(QDialog):
         buttons = QHBoxLayout()
         buttons.setSpacing(8)
         btn_cancel = button("Abbrechen", "ghost", self.reject)
-        btn_create = button("Erstellen & öffnen", "primary", self._create)
+        btn_create = button("Erstellen && öffnen", "primary", self._create)
         buttons.addStretch()
         buttons.addWidget(btn_cancel)
         buttons.addWidget(btn_create)
@@ -913,9 +948,7 @@ class EditConfigDialog(QDialog):
         self.setWindowTitle("Config bearbeiten")
         self.setMinimumWidth(480)
 
-        layout = QVBoxLayout(self)
-        layout.setContentsMargins(24, 24, 24, 24)
-        layout.setSpacing(10)
+        layout = form_layout(self, 10)
 
         layout.addWidget(field_label("Name"))
         self.inp_name = QLineEdit(config.name)
@@ -1023,8 +1056,6 @@ class FolderPreviewDialog(QDialog):
         self.list_files.setMovement(QListWidget.Movement.Static)
         self.list_files.setSelectionMode(QListWidget.SelectionMode.NoSelection)
         self.list_files.setWordWrap(True)
-        self.list_files.setIconSize(QSize(self.THUMB, self.THUMB))
-        self.list_files.setGridSize(QSize(self.THUMB + 30, self.THUMB + 44))
         for path in paths:
             item = QListWidgetItem(QIcon(path), os.path.basename(path))
             item.setToolTip(path)
@@ -1038,6 +1069,13 @@ class FolderPreviewDialog(QDialog):
         buttons.addWidget(btn_cancel)
         buttons.addWidget(btn_import)
         layout.addLayout(buttons)
+
+    def resizeEvent(self, event: QResizeEvent) -> None:
+        """Grow the thumbnails with the window height."""
+        super().resizeEvent(event)
+        thumb = min(2 * self.THUMB, max(self.THUMB, self.height() // 5))
+        self.list_files.setIconSize(QSize(thumb, thumb))
+        self.list_files.setGridSize(QSize(thumb + 30, thumb + 44))
 
 
 class AnalysisDialog(QDialog):

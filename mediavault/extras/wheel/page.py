@@ -612,7 +612,7 @@ class WheelPage(QWidget):
         """
         panel = QFrame()
         panel.setObjectName("WheelPanel")
-        panel.setFixedWidth(340)
+        panel.setFixedWidth(400)
         layout = QVBoxLayout(panel)
         layout.setContentsMargins(20, 20, 20, 20)
         layout.setSpacing(0)
