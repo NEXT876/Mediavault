@@ -8,6 +8,7 @@ instead of overwriting.
 Kept free of Qt so the same code can serve the GUI and a future CLI importer.
 """
 
+import contextlib
 import logging
 import os
 import shutil
@@ -61,6 +62,9 @@ def copy_into_folder(paths: Iterable[str], folder: str) -> CopyResult:
             shutil.copy2(path, destination)
         except OSError:
             logger.warning("Copy failed: %s", path, exc_info=True)
+            # A half copy would be imported as media by the next scan.
+            with contextlib.suppress(OSError):
+                os.remove(destination)
             result.failed.append(path)
             continue
         result.copied.append(destination)

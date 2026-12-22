@@ -2,9 +2,11 @@
 
 import logging
 import textwrap
+import threading
 
 import pytest
 
+from mediavault import plugins
 from mediavault.models import FetchResult, RemotePost, VaultConfig
 from mediavault.plugins import (
     PLUGIN_ROOT,
@@ -307,3 +309,17 @@ def test_migrate_rejects_unsaveable_settings():
     assert migrate_settings({"p": _Unsaveable()}, [config]) is False
     assert config.plugins == {}
     assert config.extra == {"old": 1}
+
+
+def test_run_fetch_gives_up_on_a_dead_preview_server(monkeypatch):
+    monkeypatch.setattr(plugins, "_PREVIEW_STALL", 0.05)
+    release = threading.Event()
+    result = FetchResult([RemotePost(str(i), "https://h/x") for i in range(50)])
+    try:
+        fetched, previews = run_fetch(
+            Dummy(result=result), {}, lambda url: release.wait(5) and None
+        )
+    finally:
+        release.set()
+
+    assert (len(fetched.posts), previews) == (50, {})

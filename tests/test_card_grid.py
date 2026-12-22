@@ -225,3 +225,73 @@ def test_touchpad_scrolling_is_not_animated(app):
     grid.verticalScrollBar().setRange(0, 5000)
     grid.wheelEvent(_wheel(-120, pixel_y=-40, phase=Qt.ScrollPhase.ScrollUpdate))
     assert grid._wheel_anim.endValue() is None
+
+
+def _drain(app, grid):
+    """Process events until the preview workers are done."""
+    for _ in range(500):
+        app.processEvents()
+        if not grid.is_loading:
+            return
+        if grid._thumb_worker is not None:
+            grid._thumb_worker.wait(20)
+    raise AssertionError("previews never finished loading")
+
+
+def test_rebuild_reuses_cards_and_shows_changed_values(grid):
+    grid, entries = grid
+    cards = list(grid.cards)
+    entries[0].title, entries[0].score, entries[0].group = "neu", 90, "g"
+
+    grid.show_entries(entries[:3], root="", scope="")
+
+    assert grid.cards == cards[:3]
+    assert cards[0].title_lbl.toolTip() == "neu"
+    assert cards[0].score_lbl.text() == "Score 90"
+    assert cards[0].group_lbl.toolTip() == "g"
+    changes = []
+    grid.selection_changed.connect(lambda: changes.append(1))
+    cards[0].clicked.emit(entries[0], NONE)
+    assert changes == [1]  # still connected once
+    assert grid.selected == {entries[0]}
+
+
+def test_previews_load_in_batches_and_eviction_does_not_reload(app, monkeypatch):
+    from PyQt6.QtGui import QImage
+
+    loads = []
+
+    def fake_load(entries, root="", scope=""):
+        loads.append(len(entries))
+        image = QImage(640, 480, QImage.Format.Format_RGB32)
+        image.fill(0)
+        return {entry.media_path: image for entry in entries}
+
+    monkeypatch.setattr("mediavault.gui.card_grid.load_thumbnails", fake_load)
+    monkeypatch.setattr(CardGrid, "PREVIEW_BATCH", 4)
+    monkeypatch.setattr(CardGrid, "PREVIEW_CACHE", 6)
+    grid = CardGrid()
+    entries = [MediaItem(str(i), image_path=f"/p/{i}.png") for i in range(10)]
+    grid.show_entries(entries, root="", scope="")
+    _drain(app, grid)
+    grid.show_entries(entries, root="", scope="")
+    _drain(app, grid)
+
+    assert loads == [4, 4, 2]
+    assert len(grid._pixmaps) == 6
+    assert all(card.preview_key == card.entry.media_path for card in grid.cards)
+    assert grid._pixmaps["/p/9.png"].width() == 320
+
+
+def test_a_file_name_that_is_not_utf8_still_gets_a_card(app):
+    from mediavault.gui.thumbnails import cache_path
+
+    name = "bad\udcff.png"
+    entry = MediaItem(name, image_path=f"/nowhere/{name}")
+    grid = CardGrid()
+    grid.show_entries([entry], root="", scope="")
+    _drain(app, grid)
+
+    assert cache_path(entry)
+    assert grid.cards[0].entry is entry
+    assert grid.pixmap(entry) is None

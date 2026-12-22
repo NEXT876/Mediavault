@@ -36,7 +36,7 @@ jobs:
       - name: Dependencies
         run: pip install -e ".[dev]"
       - name: Ruff
-        run: ruff check mediavault tests
+        run: ruff check mediavault tests scripts
       - name: Tests
         run: pytest -q --cov=mediavault
       - name: Mobile tests

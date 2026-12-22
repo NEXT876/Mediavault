@@ -678,3 +678,27 @@ test('cachedExport and saveCachedExport round-trip via Cache Storage and handle 
   }
 })
 
+
+test('getFile with keep: false leaves the full file out of the cache', async () => {
+  const { getFile } = await import('./mega.js')
+  const origCaches = Object.getOwnPropertyDescriptor(globalThis, 'caches')
+  const { stores, api } = mockCaches()
+  Object.defineProperty(globalThis, 'caches', { value: api, configurable: true })
+  const node = {
+    nodeId: 'g1', name: 'a.png',
+    download() {
+      const on = {}
+      queueMicrotask(() => { on.data(new Uint8Array([1])); on.end() })
+      return { on: (k, f) => { on[k] = f } }
+    },
+  }
+  try {
+    assert.equal((await getFile(node, undefined, undefined, { keep: false })).size, 1)
+    assert.equal(stores.get('mv-files')?.size ?? 0, 0)
+    await getFile(node)
+    assert.equal(stores.get('mv-files').size, 1)
+  } finally {
+    if (origCaches) Object.defineProperty(globalThis, 'caches', origCaches)
+    else delete globalThis.caches
+  }
+})

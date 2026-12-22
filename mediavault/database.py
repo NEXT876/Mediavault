@@ -141,7 +141,7 @@ class MediaDatabase:
             if previous:
                 try:
                     self.save()
-                except OSError:
+                except Exception:
                     for entry, old_img, old_vid in previous:
                         entry.image_path, entry.video_link = old_img, old_vid
                     raise
@@ -174,7 +174,7 @@ class MediaDatabase:
             self.entries.append(entry)
             try:
                 self.save()
-            except OSError:
+            except Exception:
                 self.entries.pop()
                 raise
 
@@ -188,7 +188,7 @@ class MediaDatabase:
             self.entries.extend(entries)
             try:
                 self.save()
-            except OSError:
+            except Exception:
                 del self.entries[prev_len:]
                 raise
 
@@ -206,7 +206,7 @@ class MediaDatabase:
             self.entries = [e for e in self.entries if e not in doomed]
             try:
                 self.save()
-            except OSError:
+            except Exception:
                 self.entries = previous
                 raise
 

@@ -46,7 +46,9 @@ def preview(remote: str, folder: str) -> Preview:
     result = subprocess.run(
         _rclone(remote, folder, "--dry-run"),
         capture_output=True,
-        text=True,
+        # rclone always prints UTF-8; Windows would decode with the ANSI codepage.
+        encoding="utf-8",
+        errors="replace",
         check=False,
     )
     if result.returncode:
@@ -70,7 +72,8 @@ def bisync(
     proc = subprocess.Popen(
         _rclone(remote, folder, "--stats", "1s", "--stats-one-line", "-v"),
         stderr=subprocess.PIPE,
-        text=True,
+        encoding="utf-8",
+        errors="replace",
     )
     tail: list[str] = []
     for line in proc.stderr:

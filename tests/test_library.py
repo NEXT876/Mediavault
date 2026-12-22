@@ -1,10 +1,14 @@
 """Tests for indexing the library folder, including stick libraries."""
 
+import errno
 import os
+
+import pytest
 
 from mediavault import library
 from mediavault.database import MediaDatabase
 from mediavault.models import MODE_AI, MODE_NORMAL, LibraryRoot, MediaItem, MediaType
+from mediavault.volumes import path_key
 
 
 def _touch(path, data=b"x"):
@@ -305,3 +309,90 @@ def test_entry_files_and_drop_vanished_handle_filesystem_root_folder(
     ]
     assert library.drop_vanished(db, location) == 1
     assert [e.title for e in db.entries] == ["keep", "outside"]
+
+
+def test_cleanup_never_deletes_the_target_of_a_symlink(tmp_path):
+    real = _touch(tmp_path / "lib" / "z_real.jpg", b"abc")
+    try:
+        os.symlink(real, tmp_path / "lib" / "a_link.jpg")
+    except OSError:
+        pytest.skip("no symlinks here")
+    db = MediaDatabase(str(tmp_path / "db.json"))
+
+    library.scan(db, MODE_NORMAL, LibraryRoot(folder=str(tmp_path / "lib")))
+
+    assert os.path.exists(real)
+
+
+def test_cleanup_spares_other_libraries_and_uses_remove(tmp_path):
+    lib = tmp_path / "lib"
+    _touch(lib / "a.jpg", b"same")
+    db = MediaDatabase(str(tmp_path / "db.json"))
+    location = LibraryRoot(folder=str(lib))
+    library.scan(db, MODE_NORMAL, location)
+    other = _touch(lib / "best" / "a.jpg", b"same")
+    copy = _touch(lib / "b.jpg", b"same")
+    removed = []
+
+    result = library.scan(
+        db,
+        MODE_NORMAL,
+        location,
+        exclude=[str(lib / "best")],
+        remove=removed.append,
+    )
+
+    assert removed == [copy]
+    assert result.cleaned == 1
+    assert os.path.exists(other)
+
+
+def test_scan_ignores_trash_folders_and_drops_their_entries(tmp_path):
+    lib = tmp_path / "lib"
+    _touch(lib / "a.jpg", b"a")
+    trashed = _touch(lib / ".Trash-1000" / "files" / "b.jpg", b"b")
+    _touch(lib / "$RECYCLE.BIN" / "S-1" / "c.jpg", b"c")
+    db = MediaDatabase(str(tmp_path / "db.json"))
+    db.add(MediaItem("b", image_path=trashed))
+
+    library.scan(db, MODE_NORMAL, LibraryRoot(folder=str(lib)))
+
+    assert [entry.title for entry in db.entries] == ["a"]
+
+
+def test_unreadable_files_keep_their_entries(tmp_path, monkeypatch):
+    lib = tmp_path / "lib"
+    good = _touch(lib / "good.jpg", b"g")
+    bad = str(lib / "sub" / "bad.jpg")
+    gone = str(lib / "gone.jpg")
+    db = MediaDatabase(str(tmp_path / "db.json"))
+    db.entries = [MediaItem(t, image_path=p) for t, p in
+                  (("good", good), ("bad", bad), ("gone", gone))]
+    real_stat = os.stat
+
+    def stat(path, *args, **kwargs):
+        if path == bad:
+            raise OSError(errno.EIO, "I/O error")
+        return real_stat(path, *args, **kwargs)
+
+    monkeypatch.setattr(os, "stat", stat)
+
+    assert library.drop_vanished(db, LibraryRoot(folder=str(lib))) == 1
+    assert [entry.title for entry in db.entries] == ["good", "bad"]
+
+
+def test_paths_in_use_covers_previews_of_the_remaining_entries(tmp_path):
+    picture = MediaItem("p", image_path="media/p.png")
+    video = MediaItem(
+        "v",
+        entry_type=MediaType.VIDEO,
+        video_link="media/v.mp4",
+        image_path="media/p.png",
+    )
+    db = MediaDatabase(str(tmp_path / "db.json"))
+    db.entries = [picture, video]
+    location = LibraryRoot(volume=str(tmp_path), folder=str(tmp_path / "media"))
+
+    assert library.paths_in_use(db, [video], location) == {
+        path_key(str(tmp_path / "media" / "p.png"), str(tmp_path))
+    }

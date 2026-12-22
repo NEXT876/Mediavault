@@ -99,7 +99,10 @@ class FolderSync(QObject):
                 self._parent, _TITLE, "Keine neuen Bilder gefunden."
             )
             return
-        if not FolderPreviewDialog(self._parent, paths).exec():
+        dlg = FolderPreviewDialog(self._parent, paths)
+        accepted = dlg.exec()
+        dlg.deleteLater()
+        if not accepted:
             return
         run_with_progress(
             self._parent,

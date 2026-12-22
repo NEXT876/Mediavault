@@ -846,7 +846,9 @@ class WheelPage(QWidget):
         if not groups:
             return self._load_groups(groups)
         dialog = GroupPickDialog(self, groups)
-        if dialog.exec():
+        accepted = dialog.exec()
+        dialog.deleteLater()
+        if accepted:
             self._load_groups(dialog.selected_groups)
 
     def _load_groups(self, groups: list[str]) -> None:

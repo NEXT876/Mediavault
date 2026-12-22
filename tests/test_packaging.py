@@ -8,7 +8,12 @@ import tomllib
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
-from mediavault.__main__ import app_version, asset_path, run_self_test  # noqa: E402
+from mediavault.__main__ import (  # noqa: E402
+    acquire_instance_lock,
+    app_version,
+    asset_path,
+    run_self_test,
+)
 from mediavault.plugins import default_plugin_root  # noqa: E402
 
 
@@ -56,3 +61,12 @@ def test_bundled_fonts_ship_with_license():
     fonts = asset_path("fonts")
     assert len(list(fonts.glob("*.ttf"))) == 4
     assert (fonts / "OFL.txt").is_file()
+
+
+def test_only_one_instance_gets_the_lock(tmp_path):
+    first = acquire_instance_lock(str(tmp_path))
+
+    assert first is not None
+    assert acquire_instance_lock(str(tmp_path)) is None
+    first.unlock()
+    assert acquire_instance_lock(str(tmp_path)) is not None

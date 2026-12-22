@@ -10,7 +10,7 @@ import pytest  # noqa: E402
 
 from mediavault.gui import main_window  # noqa: E402
 from mediavault.gui.main_window import MainWindow  # noqa: E402
-from mediavault.models import LibraryRoot, MediaItem  # noqa: E402
+from mediavault.models import LibraryRoot, MediaItem, MediaType  # noqa: E402
 
 
 class _Box:
@@ -49,7 +49,9 @@ class _Window:
     def __init__(self, entries, folder, ready=True, read_only=False):
         self.grid = SimpleNamespace(selected=list(entries), forget=self._forget)
         self.db = SimpleNamespace(
-            delete_multiple=self._delete, read_only=read_only
+            delete_multiple=self._delete,
+            read_only=read_only,
+            snapshot=lambda: list(entries),
         )
         self.recent_picks = list(entries)
         self.location = LibraryRoot(folder=folder)
@@ -147,3 +149,21 @@ def test_read_only_db_blocks_batch_delete(tmp_path, box, trashed):
     assert window.deleted == set()
     assert trashed == []
     assert len(box.warnings) == 1
+
+
+def test_a_cover_that_another_entry_uses_stays_on_disk(tmp_path, box, trashed):
+    picture = _entry(tmp_path, "cover.png")
+    clip = tmp_path / "v.mp4"
+    clip.write_bytes(b"v")
+    video = MediaItem(
+        "v", picture.image_path, entry_type=MediaType.VIDEO, video_link=str(clip)
+    )
+    window = _Window([video], str(tmp_path))
+    window.db.snapshot = lambda: [picture, video]
+    box.choice = "Dateien löschen"
+
+    window._batch_delete()
+
+    assert window.deleted == {video}
+    assert trashed == [str(clip)]
+    assert os.path.exists(picture.image_path)

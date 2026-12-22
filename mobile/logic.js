@@ -51,10 +51,13 @@ export function listFolders(root) {
   return out.sort((a, b) => a.path.localeCompare(b.path, 'de', { numeric: true, sensitivity: 'base' }))
 }
 
-const byName = (a, b) => a.name.localeCompare(b.name, 'de', { numeric: true, sensitivity: 'base' })
+const compare = (a, b) => a.localeCompare(b, 'de', { numeric: true, sensitivity: 'base' })
+const byName = (a, b) => compare(a.name, b.name)
 
-export function sortEntries(nodes, mode) {
-  const cmp = mode === 'date' ? (a, b) => (b.timestamp - a.timestamp) || byName(a, b) : byName
+// label: what the tile shows, so "name" order follows it
+export function sortEntries(nodes, mode, label = n => n.name) {
+  const cmp = mode === 'date' ? (a, b) => (b.timestamp - a.timestamp) || byName(a, b)
+    : (a, b) => compare(label(a), label(b)) || byName(a, b)
   return [...nodes].sort(cmp)
 }
 
@@ -228,11 +231,11 @@ function fingerprintOf(size, read, mtime) {
 export const contentKey = (fp, size) => (typeof fp === 'string' && fp.length >= 22 ? `${size}:${fp.slice(0, 21)}` : '')
 
 // iOS hands out a picked video sometimes as the original, sometimes converted, so its bytes differ from pick to
-// pick; its name and recording time (the file date) stay. A video's identity: the name without the '-2' a
-// taken name got, and that time in seconds. '' without a usable time.
+// pick; its name and recording time (the file date) stay. A video's identity: name and that time in seconds.
+// '' without a usable time.
 export function videoKey(name, mtime) {
   if (!name || mediaKind(name) !== 'video' || !(mtime > 0)) return ''
-  return `${name.replace(/\.[^.]*$/, '').replace(/-\d+$/, '').toLowerCase()}|${Math.floor(mtime)}`
+  return `${name.replace(/\.[^.]*$/, '').toLowerCase()}|${Math.floor(mtime)}`
 }
 
 // The modification time stored in a MEGA fingerprint (after the 16 checksum bytes: count, then little-endian bytes).
@@ -250,14 +253,22 @@ export function fingerprintTime(fp) {
 }
 
 // contentKey and videoKey of every file in `nodes` that carries a fingerprint (PC uploads and phone uploads since the fix)
-export const knownContent = nodes => new Set(nodes.flatMap(n => [
-  contentKey(n.attributes?.c, n.size), videoKey(n.name, fingerprintTime(n.attributes?.c)),
-]).filter(Boolean))
+export const knownContent = nodes => new Set(nodes.flatMap(n => {
+  const time = fingerprintTime(n.attributes?.c)
+  // also without the '-2' a taken name got; only here, so a picked 'trip-2' is not taken for a stored 'trip-1'
+  return [contentKey(n.attributes?.c, n.size), videoKey(n.name, time), videoKey(n.name?.replace(/-\d+(?=\.[^.]*$)/, ''), time)]
+}).filter(Boolean))
 
 // megajs stops following MEGA's changes for good once iOS cuts its connection in the background, so the app
 // would keep showing old files and an old phone.json. After a longer break it starts over (unless busy).
 export const RELOAD_AFTER = 120e3
 export const reloadOnReturn = (hiddenMs, busy) => !busy && hiddenMs >= RELOAD_AFTER
+
+// Waits out a network drop: at least `ms` and as long as the device is offline. Ends early once cancelled.
+export async function retryPause(ms, { online, cancelled, step = 500 }) {
+  const end = Date.now() + ms
+  while (!cancelled() && (Date.now() < end || !online())) await new Promise(r => setTimeout(r, step))
+}
 
 // True when an RGBA pixel buffer is effectively blank or all-black (e.g. an iOS video frame
 // drawn before decoding completed, or a pure black fade). Samples up to ~1024 pixels.

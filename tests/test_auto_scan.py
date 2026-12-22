@@ -6,8 +6,11 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 from types import SimpleNamespace  # noqa: E402
 
+import pytest  # noqa: E402
+
 from mediavault.gui import main_window  # noqa: E402
 from mediavault.gui.main_window import MainWindow  # noqa: E402
+from mediavault.models import VaultConfig  # noqa: E402
 
 
 class _Window:
@@ -139,3 +142,44 @@ def test_activate_config_syncs_previous_library_before_switching():
     dummy._activate_config("b.json")
     assert calls[0] == ("sync", "loc:a.json")
     assert "abandon" in calls and "scan" in calls
+
+
+def test_scan_spares_other_libraries_and_trashes_duplicates(monkeypatch):
+    work, calls = [], {}
+    monkeypatch.setattr(
+        main_window,
+        "run_with_progress",
+        lambda parent, text, fn, on_done, **kwargs: work.append(fn),
+    )
+    monkeypatch.setattr(
+        main_window.library,
+        "scan",
+        lambda db, mode, location, **kwargs: calls.update(kwargs),
+    )
+    monkeypatch.setattr(main_window.phone, "export_thumbs", lambda *_args: None)
+    monkeypatch.setattr(main_window.QFile, "moveToTrash", lambda path: (False, ""))
+    window = _Window()
+    window.location.volume = ""
+    other = VaultConfig("B", db_path="b.json", folder="/other")
+    window.configs = [window.config, other, VaultConfig("C", db_path="c.json")]
+
+    window.auto_scan_folder()
+    work[0]()
+
+    assert calls["exclude"] == ["/other"]
+    with pytest.raises(OSError):
+        calls["remove"]("/lib/copy.png")
+
+
+def test_a_new_folder_sync_forgets_the_old_cloud_counts():
+    window = SimpleNamespace(
+        _cloud_plan="old",
+        _require_writable=lambda: True,
+        config=SimpleNamespace(cloud_sync=""),
+        _locate=lambda: SimpleNamespace(folder="/lib"),
+        _scan_folder=lambda: None,
+    )
+
+    MainWindow._sync_folder(window)
+
+    assert window._cloud_plan is None

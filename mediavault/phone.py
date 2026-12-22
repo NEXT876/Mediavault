@@ -30,9 +30,11 @@ EXPORT_NAME = "phone.json"
 CHANGES_DIR = "changes"
 THUMBS_DIR = "thumbs"
 MAX_APPLIED = 500
+PENDING_SUFFIX = ".phone-pending"
 RATE_DELTA = {1: -10, 2: -5, 3: 0, 4: 5, 5: 10}
-# Change files applied in memory whose export failed, by database path. Without
-# it a failed write would apply the same file again on the next sync.
+# Change files that were applied but whose export failed, by database path; also
+# stored in a file next to the database. Without it a failed write would apply
+# the same file again on the next sync.
 _pending: dict[str, list[str]] = {}
 
 
@@ -54,7 +56,7 @@ def _relative(entry: MediaItem, location: LibraryRoot) -> str | None:
 
 def thumb_name(rel: str) -> str:
     """Return the file name of a video's preview in :data:`THUMBS_DIR`."""
-    return hashlib.sha1(rel.encode("utf-8")).hexdigest() + ".webp"
+    return hashlib.sha1(rel.encode("utf-8", "surrogatepass")).hexdigest() + ".webp"
 
 
 def export_thumbs(
@@ -268,6 +270,18 @@ def _is_safe_change_name(name: object) -> bool:
     )
 
 
+def _read_pending(path: str) -> list[str]:
+    """Return the change file names an earlier run applied but could not export."""
+    try:
+        with open(path, encoding="utf-8") as f:
+            names = json.load(f)
+    except (OSError, ValueError):
+        return []
+    if not isinstance(names, list):
+        return []
+    return [name for name in names if _is_safe_change_name(name)]
+
+
 def sync(
     db: MediaDatabase,
     location: LibraryRoot,
@@ -277,15 +291,18 @@ def sync(
     """Import the phone's changes and refresh the export.
 
     The order is save database, write export, delete change files. A failed
-    write keeps the applied names in memory, so the next sync does not apply
-    them twice; only a hard crash between save and export can still do that.
+    write keeps the applied names in memory and next to the database, so the
+    next sync does not apply them twice, even after a restart; only a hard crash
+    right after the save can still do that.
     Never raises: the app must start even when the folder is unwritable.
 
     Returns:
         Number of change files applied; 0 for an unavailable location, a
-        read-only database or a failed write.
+        read-only or corrupt database or a failed write.
     """
-    if db.read_only or not location.available or not os.path.isdir(location.folder):
+    # A corrupt database starts empty: applying now would use up the phone's
+    # ratings before the user can restore the backup.
+    if db.read_only or db.backup_path or not location.available or not os.path.isdir(location.folder):
         return 0
     export = os.path.join(location.folder, DATA_DIR, EXPORT_NAME)
     changes = os.path.join(location.folder, DATA_DIR, CHANGES_DIR)
@@ -302,13 +319,19 @@ def sync(
             except (OSError, ValueError, KeyError, TypeError):
                 logger.warning("Unreadable phone export %s, rewriting it", export)
                 broken = True
-        pending = _pending.setdefault(db.filepath, [])
+        pending_file = db.filepath + PENDING_SUFFIX
+        if db.filepath not in _pending:
+            _pending[db.filepath] = _read_pending(pending_file)
+        pending = _pending[db.filepath]
         new = [] if broken else apply_changes(db, location, applied + pending)
         pending += new
         if pending:
             db.save()
+            write_json_atomic(pending_file, pending)
         write_export(db, location, theme, wheel, applied + pending)
         done, pending[:] = list(pending), []
+        with suppress(OSError):
+            os.remove(pending_file)
         # Also files that came back after being applied (e.g. a MEGA re-sync).
         for name in applied + done:
             if not _is_safe_change_name(name):
