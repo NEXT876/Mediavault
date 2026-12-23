@@ -118,6 +118,9 @@ def run_with_progress(
     progress.setWindowFlag(Qt.WindowType.WindowCloseButtonHint, False)
     progress.setWindowModality(Qt.WindowModality.WindowModal)
     progress.setMinimumDuration(0)
+    # A call may report 100 % long before it returns; the dialog must stay.
+    progress.setAutoReset(False)
+    progress.setAutoClose(False)
     worker = Worker(parent, fn, report=report, **kwargs)
     if report:
         worker.progress.connect(

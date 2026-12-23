@@ -19,9 +19,21 @@ IMAGE_EXTS = {".png", ".jpg", ".jpeg", ".bmp", ".webp"}
 VIDEO_EXTS = {".mp4", ".mkv", ".avi", ".mov", ".webm", ".m4v", ".wmv", ".gif"}
 # Phone exchange folder (:mod:`mediavault.phone`); its previews are no media.
 DATA_DIR = "_MediaVault"
-# Folders that never hold library media: the phone data and the local rubbish
-# folders of the MEGA desktop app, where files deleted in the cloud end up.
-SKIP_DIRS = {DATA_DIR, "Rubbish", ".debris", "SyncDebris"}
+# Folders that never hold library media: the phone data, the local rubbish
+# folders of the MEGA desktop app, where files deleted in the cloud end up, and
+# the Windows recycle bin.
+SKIP_DIRS = {DATA_DIR, "Rubbish", ".debris", "SyncDebris", "$RECYCLE.BIN"}
+
+
+def is_skipped_dir(name: str) -> bool:
+    """Return True for folders without library media: :data:`SKIP_DIRS` and trash.
+
+    Linux and macOS keep a volume's trash in ``.Trash-<uid>`` and ``.Trashes``.
+    """
+    name = os.path.normcase(name)
+    return name.startswith(os.path.normcase(".Trash")) or name in {
+        os.path.normcase(skipped) for skipped in SKIP_DIRS
+    }
 
 
 def is_video(path: str) -> bool:
@@ -48,8 +60,8 @@ def find_new_media(
 
     Returns:
         ``(images, videos)`` as sorted absolute paths; both empty (with a
-        logged warning) when the folder does not exist. :data:`SKIP_DIRS`
-        are skipped.
+        logged warning) when the folder does not exist. Folders matching
+        :func:`is_skipped_dir` are skipped.
     """
     if not os.path.isdir(folder):
         logger.warning("Folder not found: %s", folder)
@@ -60,7 +72,7 @@ def find_new_media(
     images: list[str] = []
     videos: list[str] = []
     for current, dirs, files in os.walk(folder):
-        dirs[:] = [name for name in dirs if name not in SKIP_DIRS]
+        dirs[:] = [name for name in dirs if not is_skipped_dir(name)]
         for name in files:
             extension = os.path.splitext(name)[1].casefold()
             if extension in images_ext:

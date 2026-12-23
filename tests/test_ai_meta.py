@@ -2,6 +2,7 @@ import json
 import struct
 import zlib
 
+from mediavault import ai_meta
 from mediavault.ai_meta import (
     ai_duplicate_key,
     extract_ai_metadata,
@@ -255,3 +256,11 @@ def test_oversized_text_and_itxt_chunks_are_skipped(tmp_path, monkeypatch):
     big_itxt = tmp_path / "big_itxt.png"
     _write_png(big_itxt, [_itxt_chunk("prompt", big_graph, compressed=True)])
     assert extract_ai_metadata(str(big_itxt)) is None
+
+
+def test_deeply_nested_prompt_is_no_ai_image(tmp_path, monkeypatch):
+    monkeypatch.setattr(
+        ai_meta, "_read_text_chunks", lambda _path: {"prompt": "[" * 200_000}
+    )
+
+    assert ai_meta.extract_ai_metadata(str(tmp_path / "x.png")) is None

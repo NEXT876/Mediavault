@@ -90,6 +90,10 @@ def download_post(
         ):
             while chunk := response.read(_CHUNK):
                 out.write(chunk)
+            # read() returns b"" instead of raising when the connection drops.
+            expected = response.headers.get("Content-Length") or ""
+            if expected.isdecimal() and out.tell() < int(expected):
+                raise OSError(f"Download incomplete: {out.tell()} of {expected} bytes")
         os.replace(part_path, destination)
     except Exception:
         with contextlib.suppress(OSError):
@@ -126,9 +130,11 @@ def download_and_import(
 ) -> DownloadResult:
     """Download the selected posts and import them into ``db``.
 
-    Files are grouped by ``post.group or fallback_group`` and media type and
-    imported with :func:`importer.import_paths`, so duplicates are skipped
-    there. A failed download is recorded and the run continues.
+    Each file is imported right after its download with
+    :func:`importer.import_paths` into ``post.group or fallback_group``, so
+    duplicates are skipped there and a folder scan during a long run does not
+    pick up finished files without their group. A failed download is recorded
+    and the run continues.
 
     Args:
         db: Database of the config the job belongs to.
@@ -143,7 +149,6 @@ def download_and_import(
     """
     result = DownloadResult()
     destination = download_dir(folder, key)
-    paths: dict[tuple[str, str], list[str]] = {}
     targets = [post for post in posts if post.id in selected_ids]
     for number, post in enumerate(targets, 1):
         try:
@@ -153,22 +158,16 @@ def download_and_import(
             detail = str(exc) if isinstance(exc, PluginError) else type(exc).__name__
             result.failed.append(f"Post {post.id}: {detail}")
         else:
-            media_type = MediaType.VIDEO if is_video(path) else MediaType.IMAGE
-            paths.setdefault((post.group or fallback_group, media_type), []).append(
-                path
+            imported = import_paths(
+                db,
+                [path],
+                type_str=MediaType.VIDEO if is_video(path) else MediaType.IMAGE,
+                group=post.group or fallback_group,
+                mode=MODE_NORMAL,
+                root=root,
             )
+            result.imported += imported.added
+            result.duplicates += imported.duplicates
         if progress is not None:
             progress(number, len(targets))
-
-    for (group, media_type), type_paths in paths.items():
-        imported = import_paths(
-            db,
-            type_paths,
-            type_str=media_type,
-            group=group,
-            mode=MODE_NORMAL,
-            root=root,
-        )
-        result.imported += imported.added
-        result.duplicates += imported.duplicates
     return result

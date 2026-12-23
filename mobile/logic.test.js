@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import {
   mediaKind, showsAsImage, fingerprint, fingerprintTime, videoKey, contentKey, parseRange, knownContent, mimeType, collectMedia, listFolders, sortEntries, uniqueName, isNetworkError,
   DATA_DIR, relPath, applyEvents, scoreTier, smartWeight, pickRandom, targetAngle, randomPool, parseEntries, contrastColor, labelFlipped, liveBatches, reloadOnReturn, RELOAD_AFTER, isBlankFrame,
-  createViewerGestures, PINCH_COOLDOWN_MS,
+  createViewerGestures, PINCH_COOLDOWN_MS, retryPause,
 } from './logic.js'
 
 test('mediaKind', () => {
@@ -221,7 +221,10 @@ test('a video picked again in another encoding is known by name and recording ti
   assert.equal(fingerprintTime(original.attributes.c), t)
   const known = knownContent([original])
   assert.ok(known.has(videoKey('ScreenRecording_1.mov', t + 0.4))) // the HEVC copy iOS hands out next time
-  assert.ok(known.has(videoKey('ScreenRecording_1-2.MOV', t)))
+  const renamed = knownContent([{ ...original, name: 'ScreenRecording_1-2.mov' }]) // the name was taken
+  assert.ok(renamed.has(videoKey('ScreenRecording_1.MOV', t)))
+  const trip = knownContent([{ ...original, name: 'trip-1.mp4' }])
+  assert.ok(!trip.has(videoKey('trip-2.mp4', t))) // another clip saved in the same second
   assert.ok(!known.has(videoKey('ScreenRecording_1.mov', t + 3600))) // another recording with the same name
   assert.equal(videoKey('IMG_1.jpeg', t), '') // pictures keep the exact content check
   assert.equal(videoKey('a.mov', 0), '')
@@ -405,3 +408,20 @@ test('createViewerGestures: #vfoot, buttons, identifier mismatch, and reset()', 
   assert.deepEqual(g.onTouchEnd(touchEv([], [pt(5, 180, 200)]), { scale: 1.0, now: 530 }), { type: 'swipe', dir: 1 })
 })
 
+
+test('sortEntries by name follows the shown title', () => {
+  const nodes = [{ name: 'a.png' }, { name: 'b.png' }, { name: 'c.png' }]
+  const titles = { 'a.png': 'Zebra', 'b.png': 'Apfel', 'c.png': 'Mitte' }
+  assert.deepEqual(sortEntries(nodes, 'name', n => titles[n.name]).map(n => n.name), ['b.png', 'c.png', 'a.png'])
+})
+
+test('retryPause waits out the delay and an offline phase, and ends when cancelled', async () => {
+  let checks = 0
+  const start = Date.now()
+  await retryPause(20, { online: () => ++checks > 3, cancelled: () => false, step: 5 })
+  assert.ok(Date.now() - start >= 19 && checks > 3)
+  let stop = false
+  setTimeout(() => { stop = true }, 15)
+  await retryPause(0, { online: () => false, cancelled: () => stop, step: 5 }) // would never end otherwise
+  assert.ok(stop)
+})

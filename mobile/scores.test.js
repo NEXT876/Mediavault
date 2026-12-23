@@ -164,3 +164,65 @@ test('scores: cached activate overlays events without pruning mv-sent in localSt
   scores.activate(null)
 })
 
+
+const items = keys => Object.fromEntries(keys.map(([k, score]) => [k, { title: k, type: 'image', score, watched: 0, last_watched: 0, ratings: 0 }]))
+
+test('scores: flushAll waits for the running upload and sends what was rated meanwhile; unsent counts the rest', async () => {
+  env.storage.clear()
+  const plain = globalThis.localStorage
+  // like the browser's: Object.keys lists the stored keys
+  globalThis.localStorage = new Proxy(plain, {
+    ownKeys: () => [...env.storage.keys()],
+    getOwnPropertyDescriptor: () => ({ enumerable: true, configurable: true }),
+  })
+  let release, fail = false
+  const sentKinds = []
+  const lib = makeLib({
+    items: items([['a.jpg', 50]]),
+    uploadImpl(opts, body, dir) {
+      sentKinds.push(JSON.parse(new TextDecoder().decode(body)).events.map(e => e.value))
+      if (fail) return { complete: Promise.reject(new Error('offline')) }
+      return { complete: new Promise(res => { release = () => { dir.children.push({ name: opts.name }); res({}) } }) }
+    },
+  })
+  const node = makeFile(lib.root, 'a.jpg')
+  try {
+    scores.activate(lib)
+    scores.record(node, 'rate', 5)
+    const first = scores.flush()
+    scores.record(node, 'rate', 4)
+    const all = scores.flushAll()
+    scores.activate(lib) // a reloaded export while uploading: the batch is not sent twice
+    scores.flush()
+    release()
+    await first
+    while (sentKinds.length < 2) await new Promise(r => setTimeout(r, 1))
+    release()
+    await all
+    assert.deepEqual(sentKinds, [[5], [4]])
+    assert.equal(scores.unsent(), 0)
+
+    fail = true
+    scores.record(node, 'rate', 3)
+    await scores.flushAll()
+    scores.record(node, 'rate', 2)
+    env.storage.set('mv-queue:other', JSON.stringify([{ path: 'x', kind: 'view', at: 1 }]))
+    scores.activate(null) // offline screen: no library loaded
+    assert.equal(scores.unsent(), 3)
+  } finally {
+    scores.activate(null)
+    globalThis.localStorage = plain
+  }
+})
+
+test('scores: files differing only in case keep their own score and events', () => {
+  env.storage.clear()
+  const lib = makeLib({ items: items([['A.jpg', 90], ['a.jpg', 10]]) })
+  const upper = makeFile(lib.root, 'A.jpg'), lower = makeFile(lib.root, 'a.jpg')
+  scores.activate(lib)
+  assert.equal(scores.item(upper).score, 90)
+  scores.record(upper, 'rate', 5)
+  assert.equal(scores.item(upper).score, 100)
+  assert.equal(scores.item(lower).score, 10)
+  scores.activate(null)
+})

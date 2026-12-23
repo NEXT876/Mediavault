@@ -10,15 +10,25 @@ grid.
 from collections.abc import Callable
 
 from PyQt6.QtCore import QEvent, QPointF, QRectF, Qt, pyqtSignal
-from PyQt6.QtGui import QColor, QMouseEvent, QPainter, QPainterPath, QPixmap
+from PyQt6.QtGui import (
+    QColor,
+    QMouseEvent,
+    QPainter,
+    QPainterPath,
+    QPaintEvent,
+    QPixmap,
+    QResizeEvent,
+)
 from PyQt6.QtWidgets import (
     QApplication,
+    QDialog,
     QFrame,
     QGraphicsDropShadowEffect,
     QHBoxLayout,
     QLabel,
     QPushButton,
     QVBoxLayout,
+    QWidget,
 )
 
 from mediavault.gui.theme import repolish
@@ -28,6 +38,9 @@ CARD_WIDTH = 200
 CARD_HEIGHT = 270
 IMAGE_SIZE = 176
 IMAGE_RADIUS = 10
+DETAIL_IMAGE_SIZE = 320  # long edge of the previews the grid keeps in memory
+DETAIL_IMAGE_MIN = 160
+FORM_WIDTH = 760  # forms stay this narrow and centered in a maximized window
 
 
 def button(
@@ -72,6 +85,19 @@ def field_label(text: str) -> QLabel:
     label = QLabel(text)
     label.setObjectName("FieldLabel")
     return label
+
+
+def form_layout(dialog: QDialog, spacing: int) -> QVBoxLayout:
+    """Give a dialog a form column that stays centered instead of stretching wide."""
+    outer = QHBoxLayout(dialog)
+    outer.setContentsMargins(24, 24, 24, 24)
+    form = QWidget()
+    form.setMaximumWidth(FORM_WIDTH)
+    outer.addWidget(form)
+    layout = QVBoxLayout(form)
+    layout.setContentsMargins(0, 0, 0, 0)
+    layout.setSpacing(spacing)
+    return layout
 
 
 def score_tier(score: int) -> str:
@@ -119,11 +145,67 @@ def rounded_pixmap(
     return canvas
 
 
+class FitImage(QLabel):
+    """Image that always fills the space it gets, keeping its aspect ratio.
+
+    Starts with the small preview; the original ``source`` file is loaded once
+    the image is shown larger than the preview.
+    """
+
+    def __init__(self, pixmap: QPixmap, source: str = "") -> None:
+        """Show ``pixmap``; ``source`` is the original image path or empty."""
+        super().__init__()
+        self._image = pixmap
+        self._source = source
+        self.setMinimumSize(DETAIL_IMAGE_MIN, DETAIL_IMAGE_MIN)
+
+    def _target(self) -> QRectF:
+        """Return the centered rectangle the image is drawn into."""
+        size = self._image.size().scaled(
+            self.size(), Qt.AspectRatioMode.KeepAspectRatio
+        )
+        return QRectF(
+            (self.width() - size.width()) / 2,
+            (self.height() - size.height()) / 2,
+            size.width(),
+            size.height(),
+        )
+
+    def resizeEvent(self, event: QResizeEvent) -> None:
+        """Switch to the original file when the preview gets too small."""
+        super().resizeEvent(event)
+        if self._source and self._target().width() > self._image.width():
+            # shortcut: loads in the GUI thread, use a worker if big files stutter.
+            original = QPixmap(self._source)
+            self._source = ""
+            if not original.isNull():
+                self._image = original
+
+    def paintEvent(self, _event: QPaintEvent) -> None:
+        """Draw the scaled image with rounded corners."""
+        target = self._target()
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        path = QPainterPath()
+        path.addRoundedRect(target, 12, 12)
+        painter.setClipPath(path)
+        ratio = self.devicePixelRatioF()
+        scaled = self._image.scaled(
+            (target.size() * ratio).toSize(),
+            Qt.AspectRatioMode.IgnoreAspectRatio,
+            Qt.TransformationMode.SmoothTransformation,
+        )
+        painter.drawPixmap(target, scaled, QRectF(scaled.rect()))
+
+
 class MediaCard(QFrame):
     """Grid card with preview, title, score, group and selection state.
 
     The card only reports mouse input; the grid decides what it means for the
     selection.
+
+    Attributes:
+        preview_key: Media path of the preview shown, None for the placeholder.
 
     Signals:
         clicked(MediaItem, KeyboardModifiers): Released without dragging.
@@ -155,7 +237,6 @@ class MediaCard(QFrame):
         self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
         self.setAttribute(Qt.WidgetAttribute.WA_Hover, True)
         self.setProperty("selected", "false")
-        self.setToolTip(entry.title)
 
         layout = QVBoxLayout(self)
         layout.setContentsMargins(10, 10, 10, 10)
@@ -166,6 +247,7 @@ class MediaCard(QFrame):
         self.img_lbl.setFixedSize(IMAGE_SIZE, IMAGE_SIZE)
         self.img_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.img_lbl.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
+        self.preview_key: str | None = None
         self.set_pixmap(pixmap)
         layout.addWidget(self.img_lbl, alignment=Qt.AlignmentFlag.AlignHCenter)
 
@@ -175,20 +257,13 @@ class MediaCard(QFrame):
         self.title_lbl.setAttribute(
             Qt.WidgetAttribute.WA_TransparentForMouseEvents, True
         )
-        self.title_lbl.setText(
-            self.title_lbl.fontMetrics().elidedText(
-                entry.title, Qt.TextElideMode.ElideRight, IMAGE_SIZE
-            )
-        )
-        self.title_lbl.setToolTip(entry.title)
         layout.addWidget(self.title_lbl)
 
         bottom = QHBoxLayout()
         bottom.setSpacing(6)
 
-        self.score_lbl = QLabel(f"Score {entry.score}")
+        self.score_lbl = QLabel()
         self.score_lbl.setObjectName("ScoreBadge")
-        self.score_lbl.setProperty("tier", score_tier(entry.score))
         self.score_lbl.setAttribute(
             Qt.WidgetAttribute.WA_TransparentForMouseEvents, True
         )
@@ -196,18 +271,11 @@ class MediaCard(QFrame):
 
         bottom.addStretch()
 
-        group_text = entry.group or "Ohne Gruppe"
         self.group_lbl = QLabel()
         self.group_lbl.setObjectName("CardGroup")
         self.group_lbl.setAttribute(
             Qt.WidgetAttribute.WA_TransparentForMouseEvents, True
         )
-        self.group_lbl.setText(
-            self.group_lbl.fontMetrics().elidedText(
-                group_text, Qt.TextElideMode.ElideRight, 82
-            )
-        )
-        self.group_lbl.setToolTip(group_text)
         bottom.addWidget(self.group_lbl)
         layout.addLayout(bottom)
 
@@ -223,6 +291,34 @@ class MediaCard(QFrame):
         self.selection_badge.move(12, 12)
         self.selection_badge.hide()
         self.selection_badge.raise_()
+
+        self._shown: tuple[str, int, str] | None = None
+        self.refresh()
+
+    def refresh(self) -> None:
+        """Show the entry's title, score and group, which may change in place."""
+        entry = self.entry
+        state = (entry.title, entry.score, entry.group)
+        if state == self._shown:
+            return
+        self._shown = state
+        self.setToolTip(entry.title)
+        self.title_lbl.setText(
+            self.title_lbl.fontMetrics().elidedText(
+                entry.title, Qt.TextElideMode.ElideRight, IMAGE_SIZE
+            )
+        )
+        self.title_lbl.setToolTip(entry.title)
+        self.score_lbl.setText(f"Score {entry.score}")
+        self.score_lbl.setProperty("tier", score_tier(entry.score))
+        repolish(self.score_lbl)
+        group_text = entry.group or "Ohne Gruppe"
+        self.group_lbl.setText(
+            self.group_lbl.fontMetrics().elidedText(
+                group_text, Qt.TextElideMode.ElideRight, 82
+            )
+        )
+        self.group_lbl.setToolTip(group_text)
 
     def set_pixmap(self, pixmap: QPixmap | None) -> None:
         """Show a preview, or the "Kein Vorschaubild" placeholder when there is none."""

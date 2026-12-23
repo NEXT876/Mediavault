@@ -1,6 +1,7 @@
 """Tests for storing plugin state after a finished download job."""
 
 import os
+from types import SimpleNamespace
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
@@ -110,3 +111,25 @@ def test_apply_imported_rejects_unsaveable_settings(tmp_path, saved):
     apply_imported(_job(tmp_path), {"src": plugin}, configs, "x")
     assert configs[1].plugins["src"] == {"k": 1}
     assert saved == []
+
+
+def test_state_stored_while_the_settings_dialog_was_open_survives(monkeypatch, saved):
+    config = VaultConfig(
+        name="A", plugins={"src": {"tags": "old", "gone": 1, "last_ids": [1]}}
+    )
+
+    def configure(plugin, parent, settings):
+        changed = dict(settings, tags="new")
+        del changed["gone"]
+        # A download finishes meanwhile and stores its state.
+        config.plugins["src"] = {**settings, "last_ids": [2]}
+        return False, changed
+
+    monkeypatch.setattr(plugin_import, "configure_plugin", configure)
+    starter = SimpleNamespace(_fetch=None, _parent=None)
+
+    plugin_import.PluginImport.start(
+        starter, "src", _Plugin(), config, [config], None, None
+    )
+
+    assert config.plugins["src"] == {"tags": "new", "last_ids": [2]}

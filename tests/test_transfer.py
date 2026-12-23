@@ -68,3 +68,21 @@ def test_is_inside_handles_prefix_lookalikes(tmp_path):
     assert is_inside(inside, str(folder))
     assert not is_inside(outside, str(folder))
     assert not is_inside(inside, "")
+
+
+def test_failed_copy_leaves_no_partial_file(tmp_path, monkeypatch):
+    source = tmp_path / "big.jpg"
+    source.write_bytes(b"x" * 100)
+
+    def copy2(_src, dst):
+        with open(dst, "wb") as f:
+            f.write(b"x")
+        raise OSError("disk full")
+
+    monkeypatch.setattr("mediavault.transfer.shutil.copy2", copy2)
+    target = tmp_path / "lib"
+
+    result = copy_into_folder([str(source)], str(target))
+
+    assert result.failed == [str(source)]
+    assert list(target.iterdir()) == []

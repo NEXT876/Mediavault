@@ -4,10 +4,10 @@ import os
 
 import pytest
 
-from mediavault import remote
+from mediavault import library, remote
 from mediavault.config import APP_DIR
 from mediavault.database import MediaDatabase
-from mediavault.models import FetchResult, RemotePost
+from mediavault.models import MODE_NORMAL, FetchResult, LibraryRoot, RemotePost
 from mediavault.plugins import run_fetch
 from mediavault.remote import (
     download_and_import,
@@ -20,8 +20,9 @@ from mediavault.remote import (
 class _Response:
     """Minimal urlopen response with context-manager and read support."""
 
-    def __init__(self, data: bytes) -> None:
+    def __init__(self, data: bytes, length: int | None = None) -> None:
         self._data = data
+        self.headers = {} if length is None else {"Content-Length": str(length)}
 
     def __enter__(self):
         return self
@@ -285,3 +286,40 @@ def test_fetch_preview_rejects_oversized_response(monkeypatch):
         )
         == b"12345678"
     )
+
+
+def test_truncated_download_fails_and_leaves_no_file(tmp_path):
+    db = MediaDatabase(str(tmp_path / "db.json"))
+
+    result = download_and_import(
+        db,
+        [_post("1")],
+        key="src",
+        folder=str(tmp_path / "lib"),
+        selected_ids={"1"},
+        fallback_group="g",
+        opener=lambda request, timeout=None: _Response(b"half", length=10),
+    )
+
+    assert (result.imported, len(result.failed)) == (0, 1)
+    assert db.entries == []
+    assert os.listdir(tmp_path / "lib" / "src") == []
+
+
+def test_scan_during_a_download_keeps_the_group(tmp_path):
+    db = MediaDatabase(str(tmp_path / "db.json"))
+    lib = str(tmp_path / "lib")
+
+    result = download_and_import(
+        db,
+        [_post("1"), _post("2")],
+        key="src",
+        folder=lib,
+        selected_ids={"1", "2"},
+        fallback_group="tag",
+        opener=_opener({"https://h/1.png": b"one", "https://h/2.png": b"two"}),
+        progress=lambda *_: library.scan(db, MODE_NORMAL, LibraryRoot(folder=lib)),
+    )
+
+    assert (result.imported, result.duplicates) == (2, 0)
+    assert [entry.group for entry in db.entries] == ["tag", "tag"]

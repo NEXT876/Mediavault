@@ -612,7 +612,7 @@ class WheelPage(QWidget):
         """
         panel = QFrame()
         panel.setObjectName("WheelPanel")
-        panel.setFixedWidth(340)
+        panel.setFixedWidth(400)
         layout = QVBoxLayout(panel)
         layout.setContentsMargins(20, 20, 20, 20)
         layout.setSpacing(0)
@@ -846,7 +846,9 @@ class WheelPage(QWidget):
         if not groups:
             return self._load_groups(groups)
         dialog = GroupPickDialog(self, groups)
-        if dialog.exec():
+        accepted = dialog.exec()
+        dialog.deleteLater()
+        if accepted:
             self._load_groups(dialog.selected_groups)
 
     def _load_groups(self, groups: list[str]) -> None:

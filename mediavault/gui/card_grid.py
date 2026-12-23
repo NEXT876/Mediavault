@@ -9,6 +9,7 @@ Shift+click selects a range, dragging draws a rubber band via
 """
 
 import logging
+from collections import OrderedDict
 from collections.abc import Iterable
 
 from PyQt6.QtCore import (
@@ -22,18 +23,41 @@ from PyQt6.QtCore import (
     QTimer,
     pyqtSignal,
 )
-from PyQt6.QtGui import QPixmap, QResizeEvent, QWheelEvent
+from PyQt6.QtGui import QImage, QPixmap, QResizeEvent, QWheelEvent
 from PyQt6.QtWidgets import QApplication, QGridLayout, QLabel, QScrollArea, QWidget
 
 from mediavault.gui.selection import RubberBandSelector
-from mediavault.gui.thumbnails import load_thumbnail, load_thumbnails
-from mediavault.gui.widgets import CARD_HEIGHT, CARD_WIDTH, MediaCard
+from mediavault.gui.thumbnails import load_thumbnails
+from mediavault.gui.widgets import (
+    CARD_HEIGHT,
+    CARD_WIDTH,
+    DETAIL_IMAGE_SIZE,
+    IMAGE_SIZE,
+    MediaCard,
+)
 from mediavault.gui.worker import Worker
 from mediavault.models import MediaItem
 
 logger = logging.getLogger(__name__)
 
 _SPINNER_FRAMES = "⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏"
+
+
+def _display_pixmap(image: QImage) -> QPixmap:
+    """Shrink a preview to the largest size a card or the detail view shows."""
+    long_edge = max(image.width(), image.height())
+    short_edge = min(image.width(), image.height())
+    if long_edge and short_edge:
+        # Cards crop to the short edge, the detail view fits the long one.
+        scale = max(DETAIL_IMAGE_SIZE / long_edge, IMAGE_SIZE / short_edge)
+        if scale < 1:
+            image = image.scaled(
+                round(image.width() * scale),
+                round(image.height() * scale),
+                Qt.AspectRatioMode.IgnoreAspectRatio,
+                Qt.TransformationMode.SmoothTransformation,
+            )
+    return QPixmap.fromImage(image)
 
 
 class LoadingLabel(QLabel):
@@ -72,10 +96,10 @@ class LoadingLabel(QLabel):
 class CardGrid(QScrollArea):
     """Show entries as cards and own their selection and preview cache.
 
-    Previews are cached in memory by media path; ``None`` marks a preview that
-    could not be built, so it is not retried until :meth:`forget_missing` is
-    called. At most one preview worker runs at a time; entries added while it
-    runs are loaded by a follow-up worker.
+    The most recently used previews are cached in memory by media path; one that
+    could not be built is not retried until :meth:`forget_missing` is called.
+    At most one preview worker runs at a time and loads one batch; follow-up
+    workers load the rest.
 
     Signals:
         selection_changed: The selection changed (action bar updates).
@@ -89,6 +113,8 @@ class CardGrid(QScrollArea):
 
     GRID_SPACING = 12
     SCROLLBAR_RESERVE = 12
+    PREVIEW_BATCH = 32
+    PREVIEW_CACHE = 500
 
     selection_changed = pyqtSignal()
     open_requested = pyqtSignal(object)
@@ -127,7 +153,8 @@ class CardGrid(QScrollArea):
         self._press_snapshot: set[MediaItem] = set()
         self._rubber = RubberBandSelector(self, lambda: self.cards, self.set_selection)
 
-        self._pixmaps: dict[str, QPixmap | None] = {}
+        self._pixmaps: OrderedDict[str, QPixmap] = OrderedDict()
+        self._failed: set[str] = set()
         self._thumb_worker: Worker | None = None
         # Library (root, scope) the running preview worker loads for.
         self._thumb_library = ("", "")
@@ -160,22 +187,34 @@ class CardGrid(QScrollArea):
             # Hiding a focused card hands the focus to the next card, and the
             # scroll area scrolls to it, often to the very bottom.
             self.setFocus()
-        for card in self.cards:
+        old = {card.entry: card for card in self.cards}
+        # Adding cards to a visible container gets quadratically slower.
+        self.widget().hide()
+        self.cards = []
+        for entry in entries:
+            card = old.pop(entry, None)
+            if card is None:
+                card = self._make_card(entry)
+            else:
+                card.refresh()
+            self._apply_preview(card)
+            self.cards.append(card)
+        for card in old.values():
             card.hide()
-            card.setParent(None)
+            # No setParent(None): unparenting many cards one by one is quadratic.
             card.deleteLater()
-        self.cards = [self._make_card(entry) for entry in entries]
 
         visible = set(self.entries)
         if self._anchor not in visible:
             self._anchor = None
         self._update_columns(force=True)
         self.set_selection(self.selected & visible)
+        self.widget().show()
         self._start_thumbnail_load()
 
     def _make_card(self, entry: MediaItem) -> MediaCard:
-        """Create one card with its cached preview, wired to the selection."""
-        card = MediaCard(entry, self._pixmaps.get(entry.media_path))
+        """Create one card, wired to the selection."""
+        card = MediaCard(entry, None)
         card.clicked.connect(self._on_card_clicked)
         card.double_clicked.connect(self._on_card_double_clicked)
         card.drag_pressed.connect(self._on_drag_pressed)
@@ -228,11 +267,17 @@ class CardGrid(QScrollArea):
         cols = max(
             1, (available + self.GRID_SPACING) // (CARD_WIDTH + self.GRID_SPACING)
         )
+        # Spread the leftover width between the columns instead of at the right edge.
+        gaps = max(1, cols - 1)
+        spare = (available - cols * CARD_WIDTH) // gaps
+        self._layout.setHorizontalSpacing(
+            min(max(spare, self.GRID_SPACING), 4 * self.GRID_SPACING)
+        )
         if cols == self._cols and not force:
             return
         self._cols = cols
         while self._layout.count():
-            self._layout.takeAt(0)
+            self._layout.takeAt(self._layout.count() - 1)
         for index, card in enumerate(self.cards):
             row, col = divmod(index, cols)
             self._layout.addWidget(card, row, col)
@@ -315,23 +360,63 @@ class CardGrid(QScrollArea):
             The preview, or None if it cannot be built.
         """
         key = entry.media_path
-        if key not in self._pixmaps:
-            image = load_thumbnail(entry, self._root, self._scope)
-            self._pixmaps[key] = QPixmap.fromImage(image) if image is not None else None
-        return self._pixmaps[key]
+        if key not in self._pixmaps and key not in self._failed:
+            self._store(load_thumbnails([entry], self._root, self._scope))
+        return self._pixmaps.get(key)
 
     def forget(self, entries: Iterable[MediaItem]) -> None:
         """Drop the cached previews of entries whose files changed."""
-        for entry in entries:
+        forgotten = set(entries)
+        for entry in forgotten:
             self._pixmaps.pop(entry.media_path, None)
+            self._failed.discard(entry.media_path)
+        self._reset_cards(forgotten)
 
     def forget_all(self) -> None:
         """Drop every cached preview, for example after a library switch."""
         self._pixmaps.clear()
+        self._failed.clear()
+        self._reset_cards(set(self.entries))
 
     def forget_missing(self) -> None:
         """Retry previews that failed, for example after a volume came back."""
-        self._pixmaps = {k: v for k, v in self._pixmaps.items() if v is not None}
+        self._failed.clear()
+
+    def _reset_cards(self, entries: set[MediaItem]) -> None:
+        """Put the placeholder back on the cards of ``entries``."""
+        for card in self.cards:
+            if card.entry in entries:
+                card.set_pixmap(None)
+                card.preview_key = None
+
+    def _store(self, previews: dict[str, QImage | None]) -> None:
+        """Cache loaded previews and drop the least recently used ones."""
+        for path, image in previews.items():
+            if image is None:
+                self._failed.add(path)
+                continue
+            self._pixmaps[path] = _display_pixmap(image)
+            self._pixmaps.move_to_end(path)
+        while len(self._pixmaps) > self.PREVIEW_CACHE:
+            self._pixmaps.popitem(last=False)
+
+    def _apply_preview(self, card: MediaCard) -> None:
+        """Give a card the cached preview of its entry, unless it shows it already.
+
+        A card keeps its own copy, so a preview dropped from the cache is not
+        loaded again for it.
+        """
+        key = card.entry.media_path
+        if card.preview_key == key:
+            return
+        pixmap = self._pixmaps.get(key)
+        if pixmap is not None:
+            self._pixmaps.move_to_end(key)
+            card.set_pixmap(pixmap)
+            card.preview_key = key
+        elif card.preview_key is not None:  # the entry points at another file now
+            card.set_pixmap(None)
+            card.preview_key = None
 
     def wait_for_previews(self, msecs: int) -> bool:
         """Wait up to ``msecs`` for the preview worker, e.g. before closing.
@@ -346,10 +431,16 @@ class CardGrid(QScrollArea):
         return True
 
     def _start_thumbnail_load(self) -> None:
-        """Load missing previews of the visible cards in a background worker."""
+        """Load the next batch of missing previews in a background worker."""
         if self._thumb_worker is not None:
             return
-        missing = [e for e in self.entries if e.media_path not in self._pixmaps]
+        missing = [
+            card.entry
+            for card in self.cards
+            if card.preview_key != card.entry.media_path
+            and card.entry.media_path not in self._pixmaps
+            and card.entry.media_path not in self._failed
+        ][: self.PREVIEW_BATCH]
         if not missing:
             return
         worker = Worker(
@@ -378,14 +469,9 @@ class CardGrid(QScrollArea):
             # Loaded for another library: the same relative path is another file.
             self._start_thumbnail_load()
         else:
-            for path, image in worker.result.items():
-                self._pixmaps[path] = (
-                    QPixmap.fromImage(image) if image is not None else None
-                )
+            self._store(worker.result)
             for card in self.cards:
-                pixmap = self._pixmaps.get(card.entry.media_path)
-                if pixmap is not None:
-                    card.set_pixmap(pixmap)
-            # A refresh during loading may have added entries the worker missed.
+                self._apply_preview(card)
+            # The next batch, and entries a refresh added while loading.
             self._start_thumbnail_load()
         self.loading_changed.emit(self.is_loading)

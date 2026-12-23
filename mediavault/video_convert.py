@@ -66,6 +66,8 @@ def _ffmpeg_cmd(
         "-y",
         "-v",
         "error",
+        # Without it a truncated source converts "successfully" and is trashed.
+        "-xerror",
         "-i",
         src,
         # Drop QuickTime-only metadata streams (e.g. mebx/tmcd) that break MP4 muxing.

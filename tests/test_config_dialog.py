@@ -8,9 +8,16 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 from PyQt6.QtWidgets import QApplication, QMessageBox  # noqa: E402
 
+from mediavault.database import MediaDatabase  # noqa: E402
 from mediavault.gui import dialogs  # noqa: E402
 from mediavault.gui.dialogs import ConfigDialog, EditConfigDialog  # noqa: E402
-from mediavault.models import MODE_AI, MODE_NORMAL, VaultConfig  # noqa: E402
+from mediavault.models import (  # noqa: E402
+    MODE_AI,
+    MODE_NORMAL,
+    MediaItem,
+    MediaType,
+    VaultConfig,
+)
 
 
 @pytest.fixture(scope="module")
@@ -81,3 +88,19 @@ def test_delete_removes_only_inactive_configs(app, saved, tmp_path, monkeypatch)
     assert [c.name for c in dlg.configs] == ["Aktiv"]
     assert dlg.list_configs.count() == 1 and dlg.changed
     assert saved[-1] == ([configs[0]], configs[0].db_path)
+
+
+@pytest.mark.parametrize(
+    "picked, expected", [("clips/a.mp4", "known"), ("clips/b.mp4", "")]
+)
+def test_unreadable_file_keeps_the_hash_only_when_unchanged(
+    app, tmp_path, picked, expected
+):
+    entry = MediaItem(
+        "a", entry_type=MediaType.VIDEO, video_link="clips/a.mp4", content_hash="known"
+    )
+    db = MediaDatabase(str(tmp_path / "db.json"))
+    dlg = dialogs.EditDialog(None, db, MediaType.VIDEO, entry, root="")  # unplugged
+    dlg.inp_video.setText(picked)
+    dlg._save()
+    assert entry.content_hash == expected

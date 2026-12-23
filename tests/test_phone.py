@@ -449,3 +449,38 @@ def test_sync_ignores_unsafe_applied_names(tmp_path):
     assert not_json.exists()
     assert not valid.exists()
     assert read_export(LibraryRoot(folder=str(folder)))["applied"] == ["1-aaaaaaaa.json"]
+
+
+def test_changes_are_not_applied_twice_after_a_failed_export_and_restart(
+    tmp_path, monkeypatch
+):
+    path = str(tmp_path / "lib" / "a.jpg")
+    db, location = make_library(tmp_path, MediaItem("a", image_path=path, score=50))
+    write_change(location, "1.json", [ev("a.jpg", "rate", 1, 5)])
+    with monkeypatch.context() as patch:
+
+        def fail(*_args):
+            raise OSError("locked")
+
+        patch.setattr(phone, "write_export", fail)
+        phone.sync(db, location, "dark", {})
+    phone._pending.clear()  # a new process
+    restarted = MediaDatabase(db.filepath)
+    restarted.load()
+
+    phone.sync(restarted, location, "dark", {})
+
+    assert restarted.entries[0].score == 60
+    assert read_export(location)["applied"] == ["1.json"]
+    assert not os.path.exists(db.filepath + phone.PENDING_SUFFIX)
+
+
+def test_corrupt_database_leaves_the_phone_changes_alone(tmp_path):
+    db, location = make_library(tmp_path)
+    write_change(location, "1.json", [ev("a.jpg", "rate", 1, 5)])
+    (tmp_path / "m.json").write_text("{broken", encoding="utf-8")
+    db.load()
+
+    assert phone.sync(db, location, "dark", {}) == 0
+    changes = os.path.join(location.folder, phone.DATA_DIR, phone.CHANGES_DIR)
+    assert os.listdir(changes) == ["1.json"]

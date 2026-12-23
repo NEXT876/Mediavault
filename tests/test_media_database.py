@@ -165,3 +165,14 @@ def test_mutation_methods_roll_back_on_save_error(tmp_path, monkeypatch):
     with pytest.raises(OSError):
         db.relativize(str(tmp_path))
     assert item.image_path == str(tmp_path / "a.png")
+
+
+def test_add_many_rolls_back_on_any_error(tmp_path):
+    db = MediaDatabase(str(tmp_path / "db.json"))
+    db.add(MediaItem("good"))
+
+    with pytest.raises(TypeError):
+        db.add_many([MediaItem("bad", ai_meta={"x": object()})])
+
+    assert [entry.title for entry in db.entries] == ["good"]
+    db.save()

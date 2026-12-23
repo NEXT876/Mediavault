@@ -233,7 +233,7 @@ def extract_ai_metadata(path: str) -> dict[str, Any] | None:
     if "prompt" in chunks:
         try:
             data = json.loads(chunks["prompt"])
-        except ValueError:
+        except (ValueError, RecursionError):
             data = None
         if isinstance(data, dict):
             try:

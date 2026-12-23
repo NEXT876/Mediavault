@@ -1,5 +1,5 @@
 import { login, restoreSession, logout, getFile, streamUrl, stopStream, answerRange, STREAM_MIN, cachedThumb, makeThumb, exportThumb, trash, upload, epoch, findLibrary, loadExport, cachedExport, saveCachedExport } from './mega.js'
-import { DATA_DIR, mediaKind, showsAsImage, knownContent, collectMedia, listFolders, sortEntries, isNetworkError, scoreTier, reloadOnReturn, createViewerGestures } from './logic.js'
+import { DATA_DIR, mediaKind, showsAsImage, knownContent, collectMedia, listFolders, sortEntries, isNetworkError, scoreTier, relPath, retryPause, reloadOnReturn, createViewerGestures } from './logic.js'
 import * as scores from './scores.js'
 import { showRating, render as renderRating } from './rating.js'
 import * as random from './random.js'
@@ -47,7 +47,8 @@ async function start() {
 
 function afterLogin() {
   const saved = state.storage.files[store.get('mv-folder')]
-  saved?.directory ? openFolder(saved) : showFolders()
+  // a folder deleted elsewhere is still found by its id: uploads would land in the rubbish bin
+  saved?.directory && relPath(saved, state.storage.trash) === null ? openFolder(saved) : showFolders()
 }
 
 // Any MEGA folder can be opened, with or without a MediaVault config behind it.
@@ -99,6 +100,8 @@ function applyLibrary(found, data, { cached = false } = {}) {
   // a data folder whose export failed to load (offline) keeps the remembered theme
   if (!found || data) applyTheme(data?.theme)
   scores.activate(state.lib, { cached })
+  // the titles just loaded may change the "name" order
+  if (store.get('mv-sort') === 'name' && gridEntries().some((n, i) => n !== state.entries[i])) renderGrid()
   state.tiles.forEach(refreshTile)
   syncViewerRating()
   // tiles drawn before the export arrived show ▶ or the phone's own frame; retry visible ones the PC has a preview for
@@ -297,7 +300,7 @@ async function loadTile(tile) {
     if (e !== epoch() || !tile.isConnected) return
     if (cached) return setThumb(tile, cached)
     if (!showsAsImage(node.name)) return placeholder(tile, '▶')
-    const blob = await getFile(node)
+    const blob = await getFile(node, undefined, undefined, { keep: false })
     if (e !== epoch() || !tile.isConnected) return // logged out meanwhile: do not refill the caches
     setThumb(tile, await makeThumb(node, blob))
   } catch {
@@ -323,15 +326,22 @@ scores.onChange(node => {
   renderRating()
 })
 
+const gridTab = () => store.get('mv-tab') === 'video' ? 'video' : 'image'
+const gridSort = () => store.get('mv-sort') === 'name' ? 'name' : 'date'
+// images and videos are never mixed in one grid, like the desktop app
+const gridEntries = () => sortEntries(collectMedia(state.folder).filter(n => mediaKind(n.name) === gridTab()), gridSort(), scores.title)
+
 function renderGrid() {
   observer.disconnect()
   queue.length = 0
   thumbUrls.forEach(URL.revokeObjectURL)
   thumbUrls = []
-  // images and videos are never mixed in one grid, like the desktop app
-  const tab = store.get('mv-tab') === 'video' ? 'video' : 'image'
-  const sort = store.get('mv-sort') === 'name' ? 'name' : 'date'
-  state.entries = sortEntries(collectMedia(state.folder).filter(n => mediaKind(n.name) === tab), sort)
+  const tab = gridTab(), sort = gridSort()
+  state.entries = gridEntries()
+  if (shown) { // the viewer stays on its item while the list changes behind it
+    const i = state.entries.indexOf(shown)
+    current = i < 0 ? Math.min(current, state.entries.length) : i
+  }
   $('lib-title').textContent = tab === 'image' ? '🖼️ Bilder' : '🎬 Videos'
   $('lib-count').textContent = state.entries.length
   $('sort').value = sort
@@ -378,7 +388,9 @@ $('pick').onchange = () => {
   const files = [...$('pick').files]
   $('pick').value = ''
   uploads.skipped.push(...files.filter(f => !mediaKind(f.name)).map(f => f.name))
-  uploads.items.push(...files.filter(f => mediaKind(f.name)).map(file => ({ file, folder: state.lib?.root ?? state.folder })))
+  // the library's top folder, also while its export is still loading
+  const folder = findLibrary(state.folder)?.root ?? state.folder
+  uploads.items.push(...files.filter(f => mediaKind(f.name)).map(file => ({ file, folder })))
   if (!uploads.running) runQueue()
 }
 
@@ -411,13 +423,14 @@ async function runQueue() {
   msg.classList.remove('err')
   msg.hidden = prog.hidden = false
   try {
-    // the whole library, not only the open folder: the same picture elsewhere counts too
-    const root = state.lib?.root ?? state.folder
-    const known = root ? knownContent(collectMedia(root)) : new Set()
+    const knownBy = new Map() // target folder -> its content; files can be queued for more than one library
     while (uploads.items.length) {
       if (gen !== epoch() || !state.folder) break
       const item = uploads.items.shift()
       const { file: f, folder } = item
+      // the whole library, not only the open folder: the same picture elsewhere counts too
+      if (!knownBy.has(folder)) knownBy.set(folder, knownContent(collectMedia(folder)))
+      const known = knownBy.get(folder)
       // counted anew on every update, files picked meanwhile raise the total
       const label = () => {
         const total = uploads.done + 1 + uploads.items.length
@@ -435,7 +448,8 @@ async function runQueue() {
       } catch (e) {
         if (gen !== epoch() || !state.folder) break
         console.error(f.name, e)
-        if ((item.tries = (item.tries ?? 0) + 1) < 3) { // most likely cut off in the background
+        if ((item.tries = (item.tries ?? 0) + 1) < 3) { // most likely cut off in the background or by a network drop
+          await retryPause(3000 * item.tries, { online: () => navigator.onLine, cancelled: () => gen !== epoch() })
           await inFront()
           if (gen !== epoch() || !state.folder) break
           uploads.items.unshift(item)
@@ -499,7 +513,8 @@ function openViewer(i) {
 
 // left/right: the neighbour in the grid, or in the random history (left = next pick, right = previous one)
 function step(d) {
-  if (!random.active()) return openViewer(current + d)
+  // a shown item that left the list: its old position now holds the next one
+  if (!random.active()) return openViewer(current + d - (d > 0 && state.entries[current] !== shown ? 1 : 0))
   const node = d > 0 ? random.next() : random.prev()
   if (node) openNode(node)
 }
@@ -707,11 +722,13 @@ $('sort').onchange = () => {
 }
 async function doLogout() {
   if (!confirm('Abmelden und alle gespeicherten Dateien auf diesem Gerät löschen?')) return
+  // at most 5 s: a stalled upload must not block the logout
+  await Promise.race([scores.flushAll().catch(() => {}), new Promise(r => setTimeout(r, 5000))])
+  const left = scores.unsent()
+  if (left && !confirm(`${left} Bewertungen/Aufrufe wurden noch nicht gesendet und gehen beim Abmelden verloren. Trotzdem abmelden?`)) return
   // stop work that would refill the caches
   libToken++
   clearLibRetry()
-  // best effort, at most 5 s: a stalled upload must not block the logout (the queue goes with it)
-  await Promise.race([scores.flush().catch(() => {}), new Promise(r => setTimeout(r, 5000))])
   scores.activate(null)
   queue.length = 0
   uploads.items.length = 0
