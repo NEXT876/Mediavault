@@ -23,7 +23,7 @@ from PyQt6.QtCore import (
     QTimer,
     pyqtSignal,
 )
-from PyQt6.QtGui import QImage, QPixmap, QResizeEvent, QWheelEvent
+from PyQt6.QtGui import QImage, QKeyEvent, QPixmap, QResizeEvent, QWheelEvent
 from PyQt6.QtWidgets import QApplication, QGridLayout, QLabel, QScrollArea, QWidget
 
 from mediavault.gui.selection import RubberBandSelector
@@ -149,6 +149,8 @@ class CardGrid(QScrollArea):
         self.selected: set[MediaItem] = set()
         self._cols = 1
         self._anchor: MediaItem | None = None
+        # Card the keyboard acts on; None until an arrow key is used.
+        self._current: MediaItem | None = None
         # Selection before the last press, so a double click or Esc can undo it.
         self._press_snapshot: set[MediaItem] = set()
         self._rubber = RubberBandSelector(self, lambda: self.cards, self.set_selection)
@@ -207,6 +209,8 @@ class CardGrid(QScrollArea):
         visible = set(self.entries)
         if self._anchor not in visible:
             self._anchor = None
+        if self._current not in visible:
+            self._current = None
         self._update_columns(force=True)
         self.set_selection(self.selected & visible)
         self.widget().show()
@@ -282,6 +286,68 @@ class CardGrid(QScrollArea):
             row, col = divmod(index, cols)
             self._layout.addWidget(card, row, col)
 
+    # --- Keyboard ---
+    def keyPressEvent(self, event: QKeyEvent) -> None:
+        """Move between cards with the arrows, Home and End; Enter opens, Space selects.
+
+        Without a current card, the arrows start at the last clicked card, else at
+        the first one in view.
+        """
+        modifiers = event.modifiers() & ~Qt.KeyboardModifier.KeypadModifier
+        if modifiers != Qt.KeyboardModifier.NoModifier or not self.cards:
+            super().keyPressEvent(event)
+            return
+        key, entries, last = event.key(), self.entries, len(self.cards) - 1
+        if key in (Qt.Key.Key_Return, Qt.Key.Key_Enter, Qt.Key.Key_Space):
+            entry = self._current
+            if entry is None and self._anchor in self.selected:
+                entry = self._anchor
+            if entry is None:
+                super().keyPressEvent(event)
+            elif key == Qt.Key.Key_Space:
+                self._on_card_clicked(entry, modifiers)
+            else:
+                self.open_requested.emit(entry)
+            return
+        start = self._current or self._anchor
+        index = entries.index(start) if start in entries else None
+        if key == Qt.Key.Key_Home:
+            index = 0
+        elif key == Qt.Key.Key_End:
+            index = last
+        elif key not in (
+            Qt.Key.Key_Left,
+            Qt.Key.Key_Right,
+            Qt.Key.Key_Up,
+            Qt.Key.Key_Down,
+        ):
+            super().keyPressEvent(event)
+            return
+        elif index is None:
+            top = self.verticalScrollBar().value()
+            index = next((i for i, c in enumerate(self.cards) if c.y() >= top), last)
+        elif key == Qt.Key.Key_Left:
+            index = max(index - 1, 0)
+        elif key == Qt.Key.Key_Right:
+            index = min(index + 1, last)
+        elif key == Qt.Key.Key_Up:
+            index = index - self._cols if index >= self._cols else index
+        elif index // self._cols < last // self._cols:
+            index = min(index + self._cols, last)
+        self.set_current(entries[index])
+
+    def set_current(self, entry: MediaItem | None) -> None:
+        """Outline the card of ``entry`` and scroll to it; None removes the outline."""
+        self._current = None
+        for card in self.cards:
+            current = card.entry is entry
+            if current:
+                self._current = entry
+                self._wheel_anim.stop()  # a running glide would scroll away again
+                self.ensureWidgetVisible(card, 0, self.GRID_SPACING)
+            if current or card.property("current") == "true":
+                card.set_current(current)
+
     # --- Selection ---
     def set_selection(self, entries: Iterable[MediaItem]) -> None:
         """Replace the selection, update the highlights, emit ``selection_changed``."""
@@ -347,6 +413,7 @@ class CardGrid(QScrollArea):
 
     def _on_drag_pressed(self, _entry: MediaItem, global_pos: QPoint) -> None:
         """Remember the selection and start a rubber-band drag on top of it."""
+        self.set_current(None)  # the mouse takes over from the keyboard
         self._press_snapshot = set(self.selected)
         self._rubber.press(global_pos, self.selected)
 

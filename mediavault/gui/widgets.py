@@ -234,7 +234,8 @@ class MediaCard(QFrame):
         self.setObjectName("MediaCard")
         self.setFixedSize(CARD_WIDTH, CARD_HEIGHT)
         self.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
+        # Tab reaches the grid as a whole; the arrow keys move between cards.
+        self.setFocusPolicy(Qt.FocusPolicy.ClickFocus)
         self.setAttribute(Qt.WidgetAttribute.WA_Hover, True)
         self.setProperty("selected", "false")
 
@@ -337,6 +338,11 @@ class MediaCard(QFrame):
         self.selection_badge.setVisible(selected)
         repolish(self)
         self._update_glow()
+
+    def set_current(self, current: bool) -> None:
+        """Outline the card the keyboard acts on."""
+        self.setProperty("current", "true" if current else "false")
+        repolish(self)
 
     def _update_glow(self, hovered: bool | None = None) -> None:
         """Let the card glow in themes with a glow color, when hovered or selected.

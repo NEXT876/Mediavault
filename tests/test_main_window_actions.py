@@ -81,22 +81,30 @@ def test_batch_import_copies_in_the_background_into_the_starting_library(
 
 def test_cancelled_edit_after_the_detail_view_still_refreshes(monkeypatch):
     deleted, calls = [], []
-    dlg = SimpleNamespace(edit_requested=True, deleteLater=lambda: deleted.append(1))
+    opened, shown_last = MediaItem("a"), MediaItem("b")
+    dlg = SimpleNamespace(
+        edit_requested=True, entry=shown_last, deleteLater=lambda: deleted.append(1)
+    )
     monkeypatch.setattr(main_window, "DetailDialog", lambda *_a, **_k: dlg)
     monkeypatch.setattr(main_window, "exec_closable", lambda _dlg: 0)
     window = SimpleNamespace(
         recent_picks=[],
         db=None,
-        grid=SimpleNamespace(pixmap=None),
+        grid=SimpleNamespace(
+            pixmap=None,
+            entries=[opened, shown_last],
+            set_current=lambda entry: calls.append(("current", entry)),
+        ),
         config=SimpleNamespace(volume_uuid=""),
         _locate=LibraryRoot,
-        _open_edit=lambda entry: calls.append("edit"),
+        _open_edit=lambda entry: calls.append(("edit", entry)),
         refresh_data=lambda: calls.append("refresh"),
     )
 
-    MainWindow._open_detail(window, MediaItem("a"))
+    MainWindow._open_detail(window, opened)
 
-    assert calls == ["edit", "refresh"]
+    # Edit and grid follow the entry the user browsed to in the dialog.
+    assert calls == [("edit", shown_last), "refresh", ("current", shown_last)]
     assert deleted == [1]
 
 

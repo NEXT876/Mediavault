@@ -262,6 +262,7 @@ def main() -> None:
     app.processEvents()
 
     window = MainWindow(theme)
+    window.restore_view()
 
     def _scan_after_show() -> None:
         """Index the config folder and fill the grid once the window is visible."""

@@ -17,13 +17,13 @@ Dialogs that change entries save the database themselves, except
 
 import os
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from functools import partial
 from html import escape
 from typing import Any
 
 from PyQt6.QtCore import QEvent, QEventLoop, QObject, QSize, Qt
-from PyQt6.QtGui import QIcon, QPixmap, QResizeEvent
+from PyQt6.QtGui import QIcon, QKeySequence, QPixmap, QResizeEvent, QShortcut
 from PyQt6.QtWidgets import (
     QApplication,
     QCheckBox,
@@ -36,7 +36,9 @@ from PyQt6.QtWidgets import (
     QListWidget,
     QListWidgetItem,
     QMessageBox,
+    QPushButton,
     QScrollArea,
+    QSpinBox,
     QTextEdit,
     QVBoxLayout,
     QWidget,
@@ -111,7 +113,11 @@ class DetailDialog(QDialog):
     and also count as a viewing. Opening the file counts as a viewing too.
     Every change is saved immediately.
 
+    Keyboard: 1-5 rate, the left and right arrow show the neighbouring entry,
+    E edits, Enter opens the file and Esc closes.
+
     Attributes:
+        entry: Entry shown right now; changes while browsing.
         edit_requested: True when the user asked to edit the entry; the caller
             then opens :class:`EditDialog`.
     """
@@ -123,7 +129,8 @@ class DetailDialog(QDialog):
         db: MediaDatabase,
         get_pixmap_func: Callable[[MediaItem], QPixmap | None],
         root: str = "",
-        preview_file: str = "",
+        preview_file: Callable[[MediaItem], str] | None = None,
+        entries: Sequence[MediaItem] = (),
     ) -> None:
         """Initialize the detail dialog for ``entry``.
 
@@ -133,8 +140,9 @@ class DetailDialog(QDialog):
             db: Database that is saved after ratings and viewings.
             get_pixmap_func: Returns the entry's preview (the grid's cache).
             root: Volume root to resolve relative paths.
-            preview_file: Cached preview on disk, larger than the grid's; used
-                for videos, which have no image file of their own.
+            preview_file: Returns an entry's cached preview on disk, larger than
+                the grid's; used for videos, which have no image file of their own.
+            entries: Entries to browse through, in display order.
         """
         super().__init__(parent)
         self.entry = entry
@@ -142,21 +150,63 @@ class DetailDialog(QDialog):
         self.preview_file = preview_file
         self.get_pixmap = get_pixmap_func
         self.root = root
-        self.setWindowTitle(entry.title)
+        self.entries = list(entries) if entry in entries else [entry]
         self.setMinimumSize(540, 720)
         # Room for the texts, so they do not squeeze the image.
         self.resize(560, 880 if entry.ai_meta or entry.description else 760)
         self.edit_requested = False
+        frame = QVBoxLayout(self)
+        frame.setContentsMargins(0, 0, 0, 0)
+        self._body = QWidget()
+        frame.addWidget(self._body)
         self._build_ui()
+        for rating in range(1, 6):
+            shortcut = self._add_shortcut(str(rating), partial(self._apply_rating, rating))
+            shortcut.setAutoRepeat(False)  # a held key must not rate again and again
+        self._add_shortcut("Left", partial(self._browse, -1))
+        self._add_shortcut("Right", partial(self._browse, 1))
+        self._add_shortcut("E", self._trigger_edit)
+
+    def _add_shortcut(self, key: str, slot: Callable[[], object]) -> QShortcut:
+        """Call ``slot`` when ``key`` is pressed anywhere in the dialog."""
+        shortcut = QShortcut(QKeySequence(key), self)
+        shortcut.activated.connect(slot)
+        return shortcut
+
+    def _browse(self, step: int) -> None:
+        """Show the entry ``step`` places further in the list; stop at its ends."""
+        index = self.entries.index(self.entry) + step
+        if not 0 <= index < len(self.entries):
+            return
+        self.entry = self.entries[index]
+        old, self._body = self._body, QWidget()
+        self.layout().replaceWidget(old, self._body)
+        old.hide()
+        old.deleteLater()
+        self._build_ui()
+        self._body.show()  # Qt would show it one event loop later: a blank flash
+        (self._btn_play or self).setFocus()
+
+    def _nav_button(self, text: str, step: int, tooltip: str) -> QPushButton:
+        """Create a browse button, disabled at that end of the list."""
+        btn = button(text, "ghost", partial(self._browse, step), tooltip=tooltip)
+        btn.setAccessibleName(tooltip)
+        btn.setAutoDefault(False)
+        index = self.entries.index(self.entry) + step
+        btn.setEnabled(0 <= index < len(self.entries))
+        if len(self.entries) == 1:
+            btn.hide()
+        return btn
 
     def _build_ui(self) -> None:
-        """Build the layout from top to bottom.
+        """Build the layout of the current entry from top to bottom.
 
         Preview, title, group, play button, description, AI metadata and prompts,
         statistics, rating buttons and the edit/close actions; optional parts only
         appear when the entry has them.
         """
-        outer = QVBoxLayout(self)
+        self.setWindowTitle(self.entry.title)
+        outer = QVBoxLayout(self._body)
         outer.setContentsMargins(24, 24, 24, 24)
         outer.setSpacing(12)
 
@@ -164,7 +214,7 @@ class DetailDialog(QDialog):
         if pixmap and not pixmap.isNull():
             source = (
                 volumes.absolute_path(self.entry.image_path, self.root)
-                or self.preview_file
+                or (self.preview_file(self.entry) if self.preview_file else "")
             )
             img_lbl = FitImage(pixmap, source)
         else:
@@ -187,22 +237,32 @@ class DetailDialog(QDialog):
         title_lbl.setObjectName("DialogTitle")
         title_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
         title_lbl.setWordWrap(True)
-        layout.addWidget(title_lbl)
+        title_row = QHBoxLayout()
+        title_row.addWidget(self._nav_button("‹", -1, "Vorheriger Eintrag (←)"))
+        title_row.addWidget(title_lbl, 1)
+        title_row.addWidget(self._nav_button("›", 1, "Nächster Eintrag (→)"))
+        layout.addLayout(title_row)
 
         grp_text = f"▸ {self.entry.group}" if self.entry.group else "▸ Keine Gruppe"
+        if len(self.entries) > 1:
+            position = self.entries.index(self.entry) + 1
+            grp_text += f"  ·  {position} von {len(self.entries)}"
         grp_lbl = QLabel(grp_text)
         grp_lbl.setObjectName("MutedLabel")
         grp_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
         layout.addWidget(grp_lbl)
 
+        self._btn_play = None
         if self.entry.file_path:
-            btn_play = button(
+            self._btn_play = btn_play = button(
                 "▶  Abspielen / Öffnen",
                 "primary",
                 self._play_media,
+                tooltip="Enter",
                 cursor=True,
             )
             layout.addWidget(btn_play)
+            btn_play.setDefault(True)
 
         if self.entry.description:
             desc = QTextEdit()
@@ -243,7 +303,7 @@ class DetailDialog(QDialog):
         layout.addWidget(self.lbl_stats)
 
         rating_hint = hint_label(
-            "Bewerten: 1 = schlecht (Score −10) … 5 = super (Score +10)"
+            "Bewerten (Tasten 1–5): 1 = schlecht (−10) … 5 = super (+10)"
         )
         rating_hint.setAlignment(Qt.AlignmentFlag.AlignCenter)
         layout.addWidget(rating_hint)
@@ -257,6 +317,7 @@ class DetailDialog(QDialog):
                 tooltip=f"Bewertung {rating}: Score {phone.RATE_DELTA[rating]:+d}",
                 cursor=True,
             )
+            btn.setAutoDefault(False)  # Enter must never rate by accident
             rating_layout.addWidget(btn)
         layout.addLayout(rating_layout)
 
@@ -266,9 +327,13 @@ class DetailDialog(QDialog):
             "✎  Bearbeiten",
             "secondary",
             self._trigger_edit,
+            tooltip="E",
             cursor=True,
         )
-        btn_close = button("Schließen", "ghost", self.reject, cursor=True)
+        btn_edit.setAutoDefault(False)
+        btn_close = button(
+            "Schließen", "ghost", self.reject, tooltip="Esc", cursor=True
+        )
         buttons.addWidget(btn_edit)
         buttons.addStretch()
         buttons.addWidget(btn_close)
@@ -276,10 +341,11 @@ class DetailDialog(QDialog):
 
     def _get_stats_text(self) -> str:
         """Format score, viewings and rating count as rich text."""
+        count = self.entry.rating_count
         return (
             f"<b>Score {self.entry.score}/100</b> · "
             f"{self.entry.watched_counter}× angesehen · "
-            f"{self.entry.rating_count} Bewertungen"
+            f"{count} {'Bewertung' if count == 1 else 'Bewertungen'}"
         )
 
     def _persist_stats(self) -> None:
@@ -415,7 +481,10 @@ class EditDialog(QDialog):
             )
 
         layout.addWidget(field_label("Score (1-100)"))
-        self.inp_score = QLineEdit("50")
+        self.inp_score = QSpinBox()
+        self.inp_score.setRange(1, 100)
+        self.inp_score.setValue(50)
+        self.inp_score.setButtonSymbols(QSpinBox.ButtonSymbols.NoButtons)
         layout.addWidget(self.inp_score)
 
         self.inp_img = self._path_row(
@@ -440,7 +509,7 @@ class EditDialog(QDialog):
             self.inp_title.setText(self.entry.title)
             self.inp_group.setCurrentText(self.entry.group)
             self.inp_desc.setPlainText(self.entry.description)
-            self.inp_score.setText(str(self.entry.score))
+            self.inp_score.setValue(self.entry.score)
             self.inp_img.setText(self.entry.image_path)
             if self.entry_type == MediaType.VIDEO:
                 self.inp_video.setText(self.entry.video_link)
@@ -468,18 +537,12 @@ class EditDialog(QDialog):
     def _save(self) -> None:
         """Validate the inputs and save the entry.
 
-        A title is required; an invalid score falls back to 50 and is clamped to
-        1-100. If the file cannot be read, e.g. while the stick is unplugged, an
+        A title is required. If the file cannot be read, e.g. while the stick is unplugged, an
         entry keeps its old hash as long as it still points at the same file.
         """
         if not self.inp_title.text().strip():
             QMessageBox.warning(self, "Fehler", "Titel ist erforderlich.")
             return
-
-        try:
-            score = max(1, min(100, int(self.inp_score.text())))
-        except ValueError:
-            score = 50
 
         title = self.inp_title.text().strip()
         group = self.inp_group.currentText().strip()
@@ -514,13 +577,13 @@ class EditDialog(QDialog):
             self.entry.description = desc
             self.entry.image_path = img
             self.entry.video_link = vid
-            self.entry.score = score
+            self.entry.score = self.inp_score.value()
             self.entry.content_hash = file_hash
         else:
             new_entry = MediaItem(
                 title,
                 img,
-                score,
+                self.inp_score.value(),
                 desc,
                 self.entry_type,
                 vid,
