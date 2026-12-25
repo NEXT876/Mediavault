@@ -8,13 +8,31 @@
 | Shift+Click | Select a range from the last clicked tile |
 | Drag | Rubber-band selection across tiles |
 | Ctrl+A | Select all visible tiles |
-| Esc | Clear the selection |
+| Arrow keys, Home, End | Move between tiles |
+| Enter | Open the current tile |
+| Space | Select or deselect the current tile |
+| Esc | Clear the selection; in the search field, clear the search |
 | Delete | Delete the selected entries |
-| Ctrl+F | Focus the search field |
+| Ctrl+F | Focus the search field (Down jumps to the tiles) |
+| Ctrl+N | New entry |
+| Ctrl+1 / Ctrl+2 / Ctrl+3 | Images / videos / prize wheel |
+| Ctrl+R / Ctrl+G | Random pick from the current view / the whole library |
+| Ctrl+Shift+R / Ctrl+Shift+G | The same as a **Smart** pick |
+| F1 | Show all shortcuts |
 | Double-click | Open the detail view |
 | Ctrl+Enter | Spin the prize wheel |
 
-Ctrl+A, Ctrl+F, Esc and Delete only work on the library grid page.
+Ctrl+A, Ctrl+F, Esc, Delete and the tile keys only work on the library grid page.
+
+In the detail view:
+
+| Shortcut | Action |
+| --- | --- |
+| Left / Right | Previous / next entry of the grid |
+| 1 to 5 | Rate the entry |
+| Enter | Open the file |
+| E | Edit the entry |
+| Esc | Close |
 
 ## Plugins
 

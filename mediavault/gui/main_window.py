@@ -23,8 +23,8 @@ from datetime import datetime
 from functools import partial
 from typing import Any
 
-from PyQt6.QtCore import QEvent, QFile, Qt, QTimer
-from PyQt6.QtGui import QCloseEvent, QKeyEvent, QKeySequence
+from PyQt6.QtCore import QEvent, QFile, QSettings, Qt, QTimer
+from PyQt6.QtGui import QCloseEvent, QKeyEvent, QKeySequence, QShortcut
 from PyQt6.QtWidgets import (
     QApplication,
     QComboBox,
@@ -62,7 +62,7 @@ from mediavault.gui.plugin_import import PluginImport, apply_imported
 from mediavault.gui.sidebar import DOWNLOADS, WHEEL, Sidebar
 from mediavault.gui.stick_banner import StickBanner
 from mediavault.gui.stick_dialog import StickDialog
-from mediavault.gui.theme import ThemeManager
+from mediavault.gui.theme import APPLICATION, ORGANIZATION, ThemeManager
 from mediavault.gui.thumbnails import cache_path, thumbnail_file
 from mediavault.gui.widgets import button
 from mediavault.gui.worker import Worker, has_active_workers, run_with_progress
@@ -84,6 +84,24 @@ PAGE_TITLES = {
 # Singular and plural for the "new entry" menu.
 TYPE_NAMES = {MediaType.IMAGE: ("Bild", "Bilder"), MediaType.VIDEO: ("Video", "Videos")}
 RECENT_PICKS = 2
+GEOMETRY_KEY = "window/geometry"
+SORT_KEY = "library/sort"
+SHORTCUTS = (
+    ("Pfeiltasten, Pos1, Ende", "Zwischen Kacheln wechseln"),
+    ("Enter", "Eintrag öffnen"),
+    ("Leertaste", "Kachel auswählen oder abwählen"),
+    ("Strg+A / Esc", "Alle auswählen / Auswahl aufheben"),
+    ("Entf", "Ausgewählte Einträge löschen"),
+    ("Strg+F", "Suchen (Esc leert die Suche, ↓ springt zu den Kacheln)"),
+    ("Strg+N", "Neuer Eintrag"),
+    ("Strg+1 / 2 / 3", "Bilder / Videos / Glücksrad"),
+    ("Strg+R / Strg+G", "Zufall aus der Ansicht / aus allem (mit Umschalt: Smart)"),
+    ("Strg+Enter", "Glücksrad drehen"),
+    ("", ""),
+    ("← / →", "Detailansicht: vorheriger / nächster Eintrag"),
+    ("1 – 5", "Detailansicht: bewerten"),
+    ("E", "Detailansicht: bearbeiten"),
+)
 
 
 def _move_to_trash(path: str) -> None:
@@ -218,6 +236,13 @@ class MainWindow(QMainWindow):
         self.lbl_empty.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.lbl_empty.hide()
         content_layout.addWidget(self.lbl_empty)
+        self.btn_reset_filter = button(
+            "Filter zurücksetzen", "secondary", self._reset_filter
+        )
+        self.btn_reset_filter.hide()
+        content_layout.addWidget(
+            self.btn_reset_filter, alignment=Qt.AlignmentFlag.AlignHCenter
+        )
         self.lbl_loading = LoadingLabel()
         content_layout.addWidget(self.lbl_loading)
 
@@ -250,6 +275,7 @@ class MainWindow(QMainWindow):
             self.pages.addWidget(page)
         content_layout.addWidget(self.pages, 1)
         main_layout.addWidget(content, 1)
+        QShortcut(QKeySequence("F1"), self).activated.connect(self._show_shortcuts)
 
     def _build_top_bar(self) -> QHBoxLayout:
         """Build the page title, search field, group filter and sort order."""
@@ -305,7 +331,7 @@ class MainWindow(QMainWindow):
         self.lbl_sel_count.setObjectName("SelectionCount")
         self.lbl_hint = QLabel(
             "Klick = auswählen · Doppelklick = öffnen · Shift = Bereich · "
-            "Ziehen = Rahmen"
+            "Ziehen = Rahmen · F1 = Tastenkürzel"
         )
         self.lbl_hint.setObjectName("HintLabel")
         self.lbl_hint.setToolTip(
@@ -360,6 +386,7 @@ class MainWindow(QMainWindow):
             self.refresh_data()
         else:
             self.lbl_empty.hide()
+            self.btn_reset_filter.hide()
             self._sync_loading()
 
     def _open_analysis(self) -> None:
@@ -417,8 +444,47 @@ class MainWindow(QMainWindow):
             root=location.volume,
             scope=self.config.volume_uuid,
         )
-        self.lbl_empty.setVisible(not self.grid.cards and self._on_grid_page())
+        empty = not self.grid.cards and self._on_grid_page()
+        filtered = bool(self.db.get_by_type(self.current_view))
+        self.lbl_empty.setText(
+            "Kein Eintrag passt zu Suche und Gruppe."
+            if filtered
+            else f"Noch keine {TYPE_NAMES[self.current_view][1]}. "
+            "Mit „+ Neuer Eintrag“ (Strg+N) fügst du welche hinzu."
+        )
+        self.lbl_empty.setVisible(empty)
+        self.btn_reset_filter.setVisible(empty and filtered)
         self._sync_loading()
+
+    def _reset_filter(self) -> None:
+        """Clear the search and the group filter and show every entry again."""
+        self.combo_group.setCurrentText(ALL_GROUPS)
+        self.inp_search.clear()
+        self.grid.setFocus()
+
+    def _show_shortcuts(self) -> None:
+        """Show the keyboard shortcuts."""
+        rows = "".join(
+            f"<tr style='white-space: pre'><td><b>{keys}</b>   </td><td>{text}</td></tr>"
+            for keys, text in SHORTCUTS
+        )
+        QMessageBox.information(self, "Tastenkürzel", f"<table>{rows}</table>")
+
+    def restore_view(self) -> None:
+        """Restore the window size and sort order of the last session."""
+        settings = QSettings(ORGANIZATION, APPLICATION)
+        geometry = settings.value(GEOMETRY_KEY)
+        if geometry:
+            self.restoreGeometry(geometry)
+        index = self.combo_sort.findData(settings.value(SORT_KEY))
+        if index >= 0:
+            self.combo_sort.setCurrentIndex(index)
+
+    def _save_view(self) -> None:
+        """Remember the window size and sort order for the next start."""
+        settings = QSettings(ORGANIZATION, APPLICATION)
+        settings.setValue(GEOMETRY_KEY, self.saveGeometry())
+        settings.setValue(SORT_KEY, self.combo_sort.currentData())
 
     def _update_action_bar(self) -> None:
         """Show the counter and batch buttons for a selection, else the mouse hint."""
@@ -930,6 +996,7 @@ class MainWindow(QMainWindow):
             event.ignore()
             return
         self._sync_phone(self._locate())
+        self._save_view()
         super().closeEvent(event)
 
     def changeEvent(self, event: QEvent) -> None:
@@ -940,6 +1007,9 @@ class MainWindow(QMainWindow):
 
     def keyPressEvent(self, event: QKeyEvent) -> None:
         """Handle grid shortcuts: Ctrl+A, Ctrl+F, Esc and Delete.
+
+        In the search field, Esc clears the text first and then, like Down, moves
+        on to the cards.
 
         Only active while the grid page is shown, so they never act on hidden
         cards behind another page.
@@ -953,6 +1023,14 @@ class MainWindow(QMainWindow):
         elif event.matches(QKeySequence.StandardKey.Find):
             self.inp_search.setFocus()
             self.inp_search.selectAll()
+        elif self.focusWidget() is self.inp_search and event.key() in (
+            Qt.Key.Key_Escape,
+            Qt.Key.Key_Down,
+        ):
+            if event.key() == Qt.Key.Key_Escape and self.inp_search.text():
+                self.inp_search.clear()
+            else:
+                self.grid.setFocus()
         elif event.key() == Qt.Key.Key_Escape:
             self.grid.escape()
         elif event.key() == Qt.Key.Key_Delete and self.grid.selected:
@@ -978,7 +1056,8 @@ class MainWindow(QMainWindow):
     def _open_detail(self, entry: MediaItem) -> None:
         """Open the detail dialog and remember the entry as a recent pick.
 
-        Opens the edit dialog afterwards when the user asked for it.
+        Opens the edit dialog afterwards when the user asked for it. After browsing
+        in the dialog, the grid continues at the entry shown last.
         """
         self.recent_picks = [e for e in self.recent_picks if e is not entry]
         self.recent_picks = [*self.recent_picks, entry][-RECENT_PICKS:]
@@ -988,14 +1067,17 @@ class MainWindow(QMainWindow):
             self.db,
             self.grid.pixmap,
             root=self._locate().volume,
-            preview_file=cache_path(entry, self.config.volume_uuid),
+            preview_file=lambda shown: cache_path(shown, self.config.volume_uuid),
+            entries=self.grid.entries,
         )
         exec_closable(dlg)  # a click next to the dialog closes it
         dlg.deleteLater()
         if dlg.edit_requested:
-            self._open_edit(entry)
+            self._open_edit(dlg.entry)
         # Also after a cancelled edit: a rating may have changed the card.
         self.refresh_data()
+        if dlg.entry is not entry:
+            self.grid.set_current(dlg.entry)
 
     def _open_edit(self, entry: MediaItem) -> None:
         """Open the edit dialog; on save, persist, drop the old preview and refresh."""
@@ -1181,7 +1263,8 @@ class MainWindow(QMainWindow):
         doomed = set(self.grid.selected)
         box = QMessageBox(self)
         box.setWindowTitle("Löschen")
-        box.setText(f"{len(doomed)} Einträge löschen?")
+        count = len(doomed)
+        box.setText("Eintrag löschen?" if count == 1 else f"{count} Einträge löschen?")
         box.setInformativeText(
             "„Dateien löschen“ verschiebt die Dateien in den Papierkorb."
         )
@@ -1365,8 +1448,8 @@ class MainWindow(QMainWindow):
     def _pick_and_open(self, pool: list[MediaItem], smart: bool) -> None:
         """Open a random entry whose file is readable.
 
-        Tries up to five picks, so a few missing files do not end in nothing; gives
-        up silently after that.
+        Tries up to five picks, so a few missing files do not end in nothing; tells
+        the user when none of them worked.
 
         Args:
             pool: Candidate entries.
@@ -1376,11 +1459,18 @@ class MainWindow(QMainWindow):
         for _attempt in range(5):
             chosen = self.db.get_random(pool, smart, self.recent_picks)
             if chosen is None:
-                return
+                break
             path = volumes.absolute_path(chosen.file_path, root)
             if path and os.path.isfile(path):
                 self._open_detail(chosen)
                 return
+        QMessageBox.information(
+            self,
+            "Zufall",
+            "Die Dateien der gezogenen Einträge sind nicht erreichbar."
+            if pool
+            else "Hier gibt es noch keine Einträge zum Auswählen.",
+        )
 
     def _do_random(self, smart: bool, global_pool: bool) -> None:
         """Pick a random entry from the current view or the library and open it."""

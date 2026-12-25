@@ -260,7 +260,7 @@ QPushButton[nav="true"]:checked {
     color: $nav_active_text;
 }
 
-QLineEdit, QTextEdit, QPlainTextEdit, QComboBox {
+QLineEdit, QTextEdit, QPlainTextEdit, QComboBox, QSpinBox {
     background-color: $input_bg;
     border: 1px solid $border;
     border-radius: 8px;
@@ -268,7 +268,8 @@ QLineEdit, QTextEdit, QPlainTextEdit, QComboBox {
     selection-background-color: $primary;
     selection-color: $primary_text;
 }
-QLineEdit:focus, QTextEdit:focus, QPlainTextEdit:focus, QComboBox:focus {
+QLineEdit:focus, QTextEdit:focus, QPlainTextEdit:focus, QComboBox:focus,
+QSpinBox:focus {
     border-color: $accent;
 }
 QComboBox { padding-right: 24px; }
@@ -332,6 +333,7 @@ QFrame#MediaCard[selected="true"] {
     background-color: $selection_bg;
     border-color: $accent;
 }
+QFrame#MediaCard[current="true"] { border-color: $text; }
 
 QLabel#CardImage {
     background-color: $surface_alt;

@@ -62,6 +62,13 @@ def _nav_button(text: str, checkable: bool = False) -> QPushButton:
     return btn
 
 
+def _set_shortcut(btn: QPushButton, keys: str) -> None:
+    """Trigger ``btn`` with ``keys`` and name them in its tooltip."""
+    btn.setShortcut(keys)
+    label = keys.replace("Ctrl", "Strg").replace("Shift", "Umschalt")
+    btn.setToolTip(f"{btn.toolTip()} ({label})".strip())
+
+
 class Sidebar(QWidget):
     """Left navigation column; it only reports clicks and shows state.
 
@@ -142,6 +149,9 @@ class Sidebar(QWidget):
         for view, btn in self._view_buttons.items():
             btn.clicked.connect(lambda _=False, v=view: self.view_requested.emit(v))
             layout.addWidget(btn)
+        # Qt ignores shortcuts of hidden buttons, e.g. the videos in AI mode.
+        _set_shortcut(self._view_buttons[MediaType.IMAGE], "Ctrl+1")
+        _set_shortcut(self._view_buttons[MediaType.VIDEO], "Ctrl+2")
 
         layout.addWidget(_section_label("SPEICHER"))
         btn_stick = self._add(layout, "↯  Stick einrichten", self.stick_requested)
@@ -167,17 +177,21 @@ class Sidebar(QWidget):
 
         # Normal and smart side by side, one row per pool, to keep the column short.
         layout.addWidget(_section_label("ZUFALL"))
-        for global_pool, text, tip in (
-            (False, "⚄  Ansicht", "aus der aktuellen Ansicht"),
-            (True, "◍  Alles", "aus der ganzen Bibliothek"),
+        for global_pool, text, tip, key in (
+            (False, "⚄  Ansicht", "aus der aktuellen Ansicht", "R"),
+            (True, "◍  Alles", "aus der ganzen Bibliothek", "G"),
         ):
             row = QHBoxLayout()
             row.setSpacing(4)
-            self._add_random(row, text, False, global_pool, f"Zufällig {tip}")
-            self._add_random(
+            normal = self._add_random(
+                row, text, False, global_pool, f"Zufällig {tip}"
+            )
+            smart = self._add_random(
                 row, "⚖  Smart", True, global_pool,
                 f"Zufällig {tip}, gewichtet nach Score",
             )
+            _set_shortcut(normal, f"Ctrl+{key}")
+            _set_shortcut(smart, f"Ctrl+Shift+{key}")
             layout.addLayout(row)
         self._add(layout, "☰  Aus Gruppen", self.group_random_requested)
 
@@ -199,6 +213,7 @@ class Sidebar(QWidget):
         self._btn_wheel = _nav_button("◎  Glücksrad", checkable=True)
         self._btn_wheel.clicked.connect(lambda _=False: self.wheel_requested.emit())
         layout.addWidget(self._btn_wheel)
+        _set_shortcut(self._btn_wheel, "Ctrl+3")
 
         layout.addStretch()
         config_row = QHBoxLayout()
@@ -214,6 +229,7 @@ class Sidebar(QWidget):
             "+  Neuer Eintrag", "primary", self.new_requested.emit, cursor=True
         )
         btn_new.setFixedHeight(40)
+        _set_shortcut(btn_new, "Ctrl+N")
         bottom.addWidget(btn_new)
 
     def _fit_scrollbar(self, _minimum: int, maximum: int) -> None:
@@ -235,7 +251,7 @@ class Sidebar(QWidget):
         smart: bool,
         global_pool: bool,
         tooltip: str,
-    ) -> None:
+    ) -> QPushButton:
         """Add a button that requests a random pick with this pool and weighting."""
         btn = _nav_button(text)
         btn.setToolTip(tooltip)
@@ -243,6 +259,7 @@ class Sidebar(QWidget):
             lambda _=False: self.random_requested.emit(smart, global_pool)
         )
         layout.addWidget(btn)
+        return btn
 
     # --- State ---
     def set_mode(self, ai: bool, has_folder: bool) -> None:
