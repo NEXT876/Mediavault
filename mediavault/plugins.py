@@ -259,7 +259,7 @@ def run_fetch(
     for item in result.posts:
         if not isinstance(item, RemotePost):
             raise _invalid(plugin, item)
-        for value in (item.id, item.file_url, item.preview_url, item.group, item.title):
+        for value in vars(item).values():
             if not isinstance(value, str):
                 raise _invalid(plugin, value)
         if item.id not in seen:

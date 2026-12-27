@@ -15,6 +15,9 @@ class RemotePost:
         group: Entry group in the library; empty falls back to the fetch label
             or the plugin name.
         title: Tooltip in the preview dialog.
+        page_url: Web page to open from the preview dialog; empty opens the file.
+        cookie: ``Cookie`` header for the file download, for sites that only
+            serve files to the session that read the page.
     """
 
     id: str
@@ -22,6 +25,8 @@ class RemotePost:
     preview_url: str = ""
     group: str = ""
     title: str = ""
+    page_url: str = ""
+    cookie: str = field(default="", repr=False)
 
 
 @dataclass

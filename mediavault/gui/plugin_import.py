@@ -153,8 +153,8 @@ class PluginImport(QObject):
     ) -> None:
         """Let the user pick posts from the fetch result and queue them.
 
-        Reports fetch errors, "no new posts" and an empty selection with a
-        message box instead.
+        Rejecting all posts queues an empty job, so the plugin still learns that
+        they were offered. Fetch errors and "no new posts" get a message box.
         """
         self._fetch = None
         self._set_loading(key, plugin, False)
@@ -175,11 +175,6 @@ class PluginImport(QObject):
         selected = dlg.selected_ids()
         dlg.deleteLater()
         if not accepted:
-            return
-        if not selected:
-            QMessageBox.information(
-                self._parent, plugin.name, "Keine Posts ausgewählt."
-            )
             return
         title = result.label or plugin.name
         self._downloads.enqueue(
