@@ -32,7 +32,13 @@ In the detail view:
 | 1 to 5 | Rate the entry |
 | Enter | Open the file |
 | E | Edit the entry |
+| V | Open the video in your video editor |
+| Shift+V | Choose another video editor |
 | Esc | Close |
+
+The first time you open a video in the editor, MediaVault asks for the program
+(e.g. Shotcut or Kdenlive) and remembers it. Export the result as a new file in
+the library folder; the next folder sync adds it as its own entry.
 
 ## Plugins
 

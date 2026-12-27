@@ -12,7 +12,7 @@ import shutil
 import subprocess
 import sys
 
-from PyQt6.QtCore import QUrl
+from PyQt6.QtCore import QProcess, QProcessEnvironment, QUrl
 from PyQt6.QtGui import QDesktopServices
 from PyQt6.QtWidgets import QFileDialog, QWidget
 
@@ -28,6 +28,34 @@ def open_file(path: str) -> None:
         QDesktopServices.openUrl(QUrl(path))
     else:
         QDesktopServices.openUrl(QUrl.fromLocalFile(os.path.abspath(path)))
+
+
+def open_with(program: str, path: str) -> bool:
+    """Open a local file with ``program``, which keeps running on its own.
+
+    Returns:
+        False when the program could not be started, e.g. because it is gone.
+    """
+    env = QProcessEnvironment.systemEnvironment()
+    if getattr(sys, "frozen", False) and sys.platform == "linux":
+        # PyInstaller points this at our bundled libraries, which break other programs.
+        original = env.value("LD_LIBRARY_PATH_ORIG")
+        env.remove("LD_LIBRARY_PATH")
+        if original:
+            env.insert("LD_LIBRARY_PATH", original)
+    process = QProcess()
+    process.setProgram(program)
+    process.setArguments([os.path.abspath(path)])
+    process.setProcessEnvironment(env)
+    return process.startDetached()[0]
+
+
+def pick_program(parent: QWidget | None, title: str) -> str:
+    """Let the user choose a program; return its path or "" when cancelled."""
+    if sys.platform == "win32":
+        start_dir = os.environ.get("ProgramFiles", "")
+        return pick_file(parent, title, "Programme (*.exe)", start_dir)[0]
+    return pick_file(parent, title, "Alle Dateien (*)", "/usr/bin")[0]
 
 
 def _filter_patterns(file_filter: str) -> str:

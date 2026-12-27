@@ -22,7 +22,7 @@ from functools import partial
 from html import escape
 from typing import Any
 
-from PyQt6.QtCore import QEvent, QEventLoop, QObject, QSize, Qt
+from PyQt6.QtCore import QEvent, QEventLoop, QObject, QSettings, QSize, Qt
 from PyQt6.QtGui import QIcon, QKeySequence, QPixmap, QResizeEvent, QShortcut
 from PyQt6.QtWidgets import (
     QApplication,
@@ -49,6 +49,7 @@ from mediavault.ai_meta import format_ai_meta, summarize_prompts
 from mediavault.config import create_config, locate, name_in_use, save_configs
 from mediavault.database import MediaDatabase
 from mediavault.gui import file_dialogs
+from mediavault.gui.theme import APPLICATION, ORGANIZATION
 from mediavault.gui.widgets import (
     DETAIL_IMAGE_MIN,
     FORM_WIDTH,
@@ -61,6 +62,7 @@ from mediavault.gui.widgets import (
 from mediavault.importer import content_hash
 from mediavault.models import MODE_AI, MODE_NORMAL, MediaItem, MediaType, VaultConfig
 
+VIDEO_EDITOR_KEY = "video_editor"  # QSettings: path of the chosen program
 TEXT_MIN_HEIGHT = 56  # two readable lines in the detail view
 
 
@@ -114,7 +116,8 @@ class DetailDialog(QDialog):
     Every change is saved immediately.
 
     Keyboard: 1-5 rate, the left and right arrow show the neighbouring entry,
-    E edits, Enter opens the file and Esc closes.
+    E edits, V opens a video in the video editor (Shift+V chooses another one),
+    Enter opens the file and Esc closes.
 
     Attributes:
         entry: Entry shown right now; changes while browsing.
@@ -166,6 +169,9 @@ class DetailDialog(QDialog):
         self._add_shortcut("Left", partial(self._browse, -1))
         self._add_shortcut("Right", partial(self._browse, 1))
         self._add_shortcut("E", self._trigger_edit)
+        for key, choose in (("V", False), ("Shift+V", True)):
+            shortcut = self._add_shortcut(key, partial(self._open_editor, choose))
+            shortcut.setAutoRepeat(False)  # a held key must not start many editors
 
     def _add_shortcut(self, key: str, slot: Callable[[], object]) -> QShortcut:
         """Call ``slot`` when ``key`` is pressed anywhere in the dialog."""
@@ -335,6 +341,21 @@ class DetailDialog(QDialog):
             "Schließen", "ghost", self.reject, tooltip="Esc", cursor=True
         )
         buttons.addWidget(btn_edit)
+        if self.entry.entry_type == MediaType.VIDEO and self.entry.file_path:
+            btn_editor = button(
+                "✂  Video-Editor",
+                "secondary",
+                lambda: self._open_editor(
+                    bool(
+                        QApplication.keyboardModifiers()
+                        & Qt.KeyboardModifier.ShiftModifier
+                    )
+                ),
+                tooltip="V · Umschalt+Klick: anderen Editor wählen",
+                cursor=True,
+            )
+            btn_editor.setAutoDefault(False)
+            buttons.addWidget(btn_editor)
         buttons.addStretch()
         buttons.addWidget(btn_close)
         layout.addLayout(buttons)
@@ -360,11 +381,11 @@ class DetailDialog(QDialog):
             )
         self.lbl_stats.setText(self._get_stats_text())
 
-    def _play_media(self) -> None:
-        """Open the entry's file with the system application and count a viewing.
+    def _reachable_file(self) -> str:
+        """Return the path of the entry's file.
 
-        Shows a warning instead when the file is not reachable, e.g. because the
-        stick is unplugged.
+        Warns and returns "" when it is not reachable, e.g. because the stick is
+        unplugged.
         """
         path = volumes.absolute_path(self.entry.file_path, self.root)
         if not path or not os.path.isfile(path):
@@ -376,6 +397,43 @@ class DetailDialog(QDialog):
                 if not self.root
                 else "Die Datei wurde auf dem Stick nicht gefunden.",
             )
+            return ""
+        return path
+
+    def _open_editor(self, choose: bool = False) -> None:
+        """Open the video in the user's video editor.
+
+        No system has a default video *editor*, so the user picks the program
+        once and it is remembered.
+
+        Args:
+            choose: Ask for the program even if one is remembered.
+        """
+        if self.entry.entry_type != MediaType.VIDEO or not self.entry.file_path:
+            return
+        path = self._reachable_file()
+        if not path:
+            return
+        settings = QSettings(ORGANIZATION, APPLICATION)
+        program = settings.value(VIDEO_EDITOR_KEY, "", str)
+        if choose or not os.path.isfile(program):
+            program = file_dialogs.pick_program(self, "Video-Editor wählen")
+            if not program:
+                return
+        if not file_dialogs.open_with(program, path):
+            QMessageBox.warning(
+                self,
+                "Video-Editor",
+                f"Das Programm konnte nicht gestartet werden:\n{program}\n\n"
+                "Mit Umschalt+Klick wählst du ein anderes.",
+            )
+            return
+        settings.setValue(VIDEO_EDITOR_KEY, program)
+
+    def _play_media(self) -> None:
+        """Open the entry's file with the system application and count a viewing."""
+        path = self._reachable_file()
+        if not path:
             return
         file_dialogs.open_file(path)
         if not self.db.read_only:
