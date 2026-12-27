@@ -101,6 +101,7 @@ SHORTCUTS = (
     ("← / →", "Detailansicht: vorheriger / nächster Eintrag"),
     ("1 – 5", "Detailansicht: bewerten"),
     ("E", "Detailansicht: bearbeiten"),
+    ("V", "Detailansicht: Video-Editor öffnen (mit Umschalt: anderen wählen)"),
 )
 
 
