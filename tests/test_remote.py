@@ -64,6 +64,28 @@ def test_download_dir():
     assert download_dir("  ", "src") == os.path.join(APP_DIR, "downloads")
 
 
+def test_file_name_keeps_the_extension_before_a_trailing_slash(tmp_path):
+    post = RemotePost("42", "https://h/get_file/42_720.mp4/?token=a.b")
+    path = download_post(
+        post, str(tmp_path), "src", opener=_opener({post.file_url: b"x"})
+    )
+    assert os.path.basename(path) == "src_42.mp4"
+
+
+def test_cookie_is_sent_but_not_to_redirect_targets(tmp_path):
+    requests = []
+
+    def opener(request, timeout=None):
+        requests.append(request)
+        return _Response(b"x")
+
+    post = RemotePost("42", "https://h/a.mp4", cookie="s=1")
+    download_post(post, str(tmp_path), "src", opener=opener)
+    assert requests[0].get_header("Cookie") == "s=1"
+    assert "Cookie" not in requests[0].headers
+    assert "s=1" not in repr(post)
+
+
 def test_file_name_uses_key_and_id(tmp_path):
     post = RemotePost("42", "https://h/files/a.JPG")
     path = download_post(

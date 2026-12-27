@@ -47,7 +47,9 @@ def download_dir(config_folder: str, key: str) -> str:
 
 def _target_path(post: RemotePost, folder: str, key: str) -> str:
     """Return ``<key>_<id><ext>`` in ``folder``; odd extensions are dropped."""
-    extension = os.path.splitext(urllib.parse.urlsplit(post.file_url).path)[1]
+    # Some video sites end file URLs with a slash: ".../clip.mp4/?token=...".
+    path = urllib.parse.urlsplit(post.file_url).path.rstrip("/")
+    extension = os.path.splitext(path)[1]
     extension = extension.casefold()
     if not re.fullmatch(r"\.[a-z0-9]{1,5}", extension):
         extension = ""
@@ -82,10 +84,14 @@ def download_post(
     if os.path.isfile(destination) and os.path.getsize(destination) > 0:
         return destination
 
+    request = _request(post.file_url)
+    if post.cookie:
+        # Unredirected: a redirect to another host must not receive the cookie.
+        request.add_unredirected_header("Cookie", post.cookie)
     part_path = destination + ".part"
     try:
         with (
-            opener(_request(post.file_url), timeout=30) as response,
+            opener(request, timeout=30) as response,
             open(part_path, "wb") as out,
         ):
             while chunk := response.read(_CHUNK):

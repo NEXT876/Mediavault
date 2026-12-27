@@ -160,10 +160,9 @@ class PreviewDialog(QDialog):
                 self._grid.addWidget(item, index // columns, index % columns)
 
     def _update_count(self) -> None:
-        """Show on the import button how many posts are checked."""
+        """Show on the import button how many posts are checked, or "reject all"."""
         count = len(self.selected_ids())
-        self._btn_start.setText(f"{count} importieren")
-        self._btn_start.setEnabled(count > 0)
+        self._btn_start.setText(f"{count} importieren" if count else "Alle ablehnen")
 
     def _item(self, post: RemotePost, data: bytes | None) -> QWidget:
         """Build one thumbnail with its selection checkbox, checked by default."""
@@ -171,7 +170,7 @@ class PreviewDialog(QDialog):
         self._thumbs.append(thumb)
         thumb.setCursor(Qt.CursorShape.PointingHandCursor)
         thumb.setToolTip("Klicken: in voller Größe öffnen")
-        thumb.clicked.connect(lambda: open_file(post.file_url))
+        thumb.clicked.connect(lambda: open_file(post.page_url or post.file_url))
 
         box = QCheckBox(f"#{post.id}")
         box.setChecked(True)

@@ -42,7 +42,7 @@ Everything a plugin uses comes from `mediavault.plugins`.
 | `configure(parent, settings) -> bool` | yes | GUI | Show your settings or search dialog (`parent` is the main window). Change `settings` in place; it is a copy. MediaVault stores it afterwards **whether you return True or False**. `False` means "do not fetch". |
 | `fetch(settings) -> FetchResult` | yes | worker | Return the posts to offer. No Qt calls here. |
 | `fetch_preview(post) -> bytes \| None` | no | worker | Thumbnail bytes. Default: download `post.preview_url`. Called from several threads at once. |
-| `on_imported(settings, state) -> dict` | no | GUI | Called after a download job finished **without failed files**, with the `state` of the `FetchResult` the job came from. Return the settings to store, e.g. with the newest post remembered. |
+| `on_imported(settings, state) -> dict` | no | GUI | Called after a download job finished **without failed files**, with the `state` of the `FetchResult` the job came from. Return the settings to store, e.g. with the newest post remembered. It is also called when the user rejected all posts. |
 | `migrate(extra) -> dict \| None` | no | GUI | See below. |
 
 `FetchResult(posts, state={}, label="")`:
@@ -53,13 +53,17 @@ Everything a plugin uses comes from `mediavault.plugins`.
 - `label`: job title in the download queue and group for posts without one,
   e.g. the search. Defaults to the plugin name.
 
-`RemotePost(id, file_url, preview_url="", group="", title="")`:
+`RemotePost(id, file_url, preview_url="", group="", title="", page_url="", cookie="")`:
 
 - `id`: unique within your plugin; letters, digits, `_` and `-`, at most 64
   characters. Other IDs are rejected because the ID becomes a file name.
 - `file_url`, `preview_url`: must be `http://` or `https://`.
 - `group`: the library group of the entry.
 - `title`: tooltip in the preview.
+- `page_url`: web page to open when the user clicks the preview image;
+  without it the file itself is opened.
+- `cookie`: `Cookie` header for the file download, for sites that only serve
+  files to the session that read the page. It is not sent to redirect targets.
 
 Minimal example (also loaded by `tests/test_plugins.py`, so it stays correct):
 
