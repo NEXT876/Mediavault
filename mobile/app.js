@@ -293,6 +293,7 @@ $('s-lib').onclick = e => {
   if (page) showPage(page)
   else if (random) startRandom(random)
   else if (action === 'upload') pickFiles()
+  else if (action === 'refresh') refresh()
   else if (action === 'reload') loadLibrary(state.folder)
   else if (action === 'folder') showFolders()
   else if (action === 'logout') doLogout()
@@ -527,6 +528,45 @@ document.addEventListener('visibilitychange', () => {
     location.reload()
   }
 })
+// Starting over is the only refresh that also finds new files after iOS cut megajs's connection, see reloadOnReturn
+function refresh() {
+  if (uploads.running || uploads.failed.length) return toast('Aktualisieren geht erst, wenn der Upload erledigt ist.')
+  if (!navigator.onLine) return toast('Keine Verbindung.')
+  keepPlace()
+  location.reload()
+}
+
+// Pull down to refresh: iOS has no such gesture for apps on the home screen (navigator.standalone exists only there);
+// every browser that has its own keeps it.
+const PULL = 80
+let pullFrom = null
+function pull(distance) {
+  $('pull').hidden = distance <= 10
+  $('pull').classList.toggle('ready', distance >= PULL)
+  $('pull').style.setProperty('--pull', Math.min(1, distance / PULL))
+}
+if (navigator.standalone) {
+  const at = e => ({ x: e.touches[0].clientX, y: e.touches[0].clientY })
+  const moved = e => {
+    const { x, y } = at(e)
+    return Math.abs(x - pullFrom.x) > y - pullFrom.y ? 0 : y - pullFrom.y
+  }
+  $('s-lib').addEventListener('touchstart', e => {
+    pullFrom = e.touches.length === 1 && scrollY <= 0 && !e.target.closest('textarea, #nav') ? at(e) : null
+    pull(0)
+  }, { passive: true })
+  $('s-lib').addEventListener('touchmove', e => {
+    if (pullFrom && (e.touches.length > 1 || scrollY > 0)) pullFrom = null
+    pull(pullFrom ? moved(e) : 0)
+  }, { passive: true })
+  $('s-lib').addEventListener('touchend', () => {
+    const go = pullFrom && $('pull').classList.contains('ready')
+    pullFrom = null
+    pull(0)
+    if (go) refresh()
+  }, { passive: true })
+  $('s-lib').addEventListener('touchcancel', () => { pullFrom = null; pull(0) }, { passive: true })
+}
 const inFront = () => new Promise(resolve => {
   if (!document.hidden) return resolve()
   document.addEventListener('visibilitychange', function back() {

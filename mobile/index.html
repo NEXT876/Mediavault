@@ -190,6 +190,10 @@
   @media (max-width:359.98px) { #sheet .acts .btn { padding-inline:4px; font-size:var(--fs-caption); } }
   @media (max-height:500px) { #sheet { gap:8px; padding:12px 16px; width:min(560px, calc(100% - 24px)); } }
   #sheet p { margin:0; }
+  #pull { position:fixed; z-index:6; left:50%; top:calc(max(8px, env(safe-area-inset-top)) + 61px); width:44px; height:44px; margin-left:-22px; border-radius:22px;
+    display:flex; align-items:center; justify-content:center; font-size:24px; /* icon size */ background:var(--surface); color:var(--muted); border:1px solid var(--bstrong);
+    opacity:var(--pull, 0); rotate:calc(var(--pull, 0) * 300deg); }
+  #pull.ready { background:var(--pfill); color:var(--pfilltext); } /* let go now */
   #toast { position:fixed; width:max-content; left:50%; transform:translateX(-50%); bottom:calc(88px + env(safe-area-inset-bottom)); z-index:20; max-width:calc(100% - 32px);
     background:var(--surface); color:var(--text); border:1px solid var(--border); border-radius:10px; padding:10px 16px; box-shadow:0 4px 16px rgba(0, 0, 0, .35); }
   @media (min-width:700px) and (min-height:500.02px) { #toast { bottom:24px; } }
@@ -342,6 +346,7 @@
   <div id="folder-list"></div>
 </section>
 <div id="s-lib" hidden>
+  <div id="pull" aria-hidden="true" hidden>↻</div>
   <header id="top">
     <div class="brand"><h1>MediaVault</h1><small class="fname"></small></div>
     <button id="upload" class="btn" data-action="upload"><i aria-hidden="true">⬆️</i> Hochladen</button>
@@ -359,6 +364,7 @@
     <button class="w" data-random="groups"><i aria-hidden="true">📂</i>Aus Gruppen</button>
     <div class="sec w">Extras</div>
     <button data-page="wheel"><i aria-hidden="true">🎡</i>Glücksrad</button>
+    <button class="w" data-action="refresh"><i aria-hidden="true">🔄</i>Aktualisieren</button>
     <button class="w" data-action="folder"><i aria-hidden="true">📁</i>Ordner wechseln</button>
     <button class="w" data-action="upload"><i aria-hidden="true">⬆️</i>Hochladen</button>
     <button class="w" data-action="logout"><i aria-hidden="true">🚪</i>Abmelden</button>
@@ -426,7 +432,8 @@
     <section data-view="more" hidden>
       <div class="pagehead"><h2><span aria-hidden="true">⋯</span> Mehr</h2></div>
       <div class="panel">
-        <button class="btn" data-action="folder" style="width:100%"><i aria-hidden="true">📁</i> Ordner wechseln</button>
+        <button class="btn" data-action="refresh" style="width:100%"><i aria-hidden="true">🔄</i> Aktualisieren</button>
+        <button class="btn" data-action="folder" style="width:100%; margin-top:8px"><i aria-hidden="true">📁</i> Ordner wechseln</button>
         <button class="btn" data-action="logout" style="width:100%; margin-top:8px"><i aria-hidden="true">🚪</i> Abmelden</button>
         <p id="more-unsent" role="status" style="margin:12px 0 0" hidden></p>
         <p id="more-info" class="mut" style="margin:12px 0 0"></p>

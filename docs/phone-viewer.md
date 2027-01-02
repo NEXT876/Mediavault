@@ -35,6 +35,8 @@ and from MediaVault at its next scan).
 - Back in front after two minutes or more, the phone app starts over to pick up
   new files and the latest `phone.json` (not while uploading, showing an item or
   signing in) and returns to the same page, search, filter and scroll position.
+- Pulling down at the top of a page, or "Aktualisieren" under "Mehr", does the
+  same at once.
 - MediaVault also puts the previews of the library's videos into
   `_MediaVault/thumbs/`, so the phone shows them without downloading the
   videos. A video MediaVault does not know yet shows ▶ until it was opened
