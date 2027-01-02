@@ -90,6 +90,7 @@ TYPE_NAMES = {MediaType.IMAGE: ("Bild", "Bilder"), MediaType.VIDEO: ("Video", "V
 RECENT_PICKS = 2
 GEOMETRY_KEY = "window/geometry"
 SORT_KEY = "library/sort"
+IMPORT_GROUPS_KEY = "view/import_groups"
 SHORTCUTS = (
     ("Pfeiltasten, Pos1, Ende", "Zwischen Kacheln wechseln"),
     ("Enter", "Eintrag öffnen"),
@@ -317,7 +318,7 @@ class MainWindow(QMainWindow):
         self.downloads_page.emptied.connect(self._leave_empty_downloads)
 
         self.wheel_page = WheelPage(
-            self.theme.palette(), lambda: self.db.get_all_groups()
+            self.theme.palette(), lambda: self._groups()
         )
         self.wheel_page.group_random_requested.connect(self._random_from_group)
         self.theme.theme_changed.connect(
@@ -357,6 +358,9 @@ class MainWindow(QMainWindow):
         self.combo_group.setMinimumWidth(110)
         self.combo_group.setAccessibleName("Gruppe")
         self.combo_group.currentTextChanged.connect(self.refresh_data)
+        self.btn_import_groups = button("", "secondary", self.refresh_data)
+        self.btn_import_groups.setCheckable(True)
+        self.btn_import_groups.setChecked(True)
         self.combo_sort = QComboBox()
         self.combo_sort.setMinimumWidth(110)
         self.combo_sort.setAccessibleName("Sortierung")
@@ -368,6 +372,7 @@ class MainWindow(QMainWindow):
         controls = (
             self.inp_search,
             self.combo_group,
+            self.btn_import_groups,
             self.combo_sort,
         )
         for widget in controls:
@@ -480,6 +485,25 @@ class MainWindow(QMainWindow):
         """Show the preview spinner while the grid page loads previews."""
         self.lbl_loading.set_running(self.grid.is_loading and self._on_grid_page())
 
+    def _groups(self) -> list[str]:
+        """Return the groups to offer; import groups only while they are on."""
+        groups = self.db.get_all_groups()
+        if self.btn_import_groups.isChecked():
+            return groups
+        hidden = self.db.get_import_groups()
+        return [group for group in groups if group not in hidden]
+
+    def _update_import_button(self) -> None:
+        """Show on the button whether import groups are listed, and how many exist."""
+        count = len(self.db.get_import_groups())
+        state = "an" if self.btn_import_groups.isChecked() else "aus"
+        self.btn_import_groups.setText(f"Import-Gruppen: {state}")
+        self.btn_import_groups.setEnabled(bool(count))
+        self.btn_import_groups.setToolTip(
+            f"{plural(count, 'Gruppe', 'Gruppen')} aus Importen ein- oder ausblenden. "
+            "Die Einträge bleiben sichtbar, eigene Gruppen auch."
+        )
+
     def refresh_data(self, *_args: object) -> None:
         """Rebuild the group filter and the cards of the current view.
 
@@ -487,7 +511,8 @@ class MainWindow(QMainWindow):
         change, so it accepts and ignores signal arguments.
         """
         current_filter = self.combo_group.currentText()
-        groups = [ALL_GROUPS, *self.db.get_all_groups(), SORTED_OUT]
+        self._update_import_button()
+        groups = [ALL_GROUPS, *self._groups(), SORTED_OUT]
         self.combo_group.blockSignals(True)
         self.combo_group.clear()
         self.combo_group.addItems(groups)
@@ -558,12 +583,17 @@ class MainWindow(QMainWindow):
         index = self.combo_sort.findData(settings.value(SORT_KEY))
         if index >= 0:
             self.combo_sort.setCurrentIndex(index)
+        self.btn_import_groups.setChecked(
+            settings.value(IMPORT_GROUPS_KEY, True, type=bool)
+        )
+        self._update_import_button()  # the first scan fills the grid
 
     def _save_view(self) -> None:
         """Remember the window size and sort order for the next start."""
         settings = QSettings(ORGANIZATION, APPLICATION)
         settings.setValue(GEOMETRY_KEY, self.saveGeometry())
         settings.setValue(SORT_KEY, self.combo_sort.currentData())
+        settings.setValue(IMPORT_GROUPS_KEY, self.btn_import_groups.isChecked())
 
     def _update_action_bar(self) -> None:
         """Show the counter and batch buttons for a selection, else the mouse hint."""
@@ -1581,7 +1611,7 @@ class MainWindow(QMainWindow):
             self,
             "Gruppe",
             "Neue Gruppe (oder neuen Namen tippen):",
-            ["", *self.db.get_all_groups()],
+            ["", *self._groups()],
             0,
             True,
         )
@@ -1756,7 +1786,7 @@ class MainWindow(QMainWindow):
         """Let the user choose groups and types, then open a random entry from them."""
         key = self.db.filepath
         dlg = GroupRandomDialog(
-            self, self.db, self._group_unchecked.get(key, ())
+            self, self.db, self._group_unchecked.get(key, ()), self._groups()
         )
         accepted = dlg.exec()
         dlg.deleteLater()

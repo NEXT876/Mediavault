@@ -883,7 +883,7 @@ class WheelPage(QWidget):
         """Put groups on the wheel after confirmation; say so when there are none."""
         if not groups:
             QMessageBox.information(
-                self, "Hinweis", "In dieser Bibliothek gibt es keine Gruppen."
+                self, "Hinweis", "Hier gibt es keine Gruppen, oder sie sind ausgeblendet."
             )
             return
         if self.confirm_overwrite():

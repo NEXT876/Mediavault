@@ -170,6 +170,7 @@ def import_paths(
     group: str,
     mode: str,
     root: str = "",
+    from_plugin: bool = False,
     transfer: Callable[[str], str | None] | None = None,
     progress: Callable[[], None] | None = None,
     cancelled: Callable[[], bool] | None = None,
@@ -191,6 +192,7 @@ def import_paths(
         group: Group for all new entries.
         mode: Config mode, see :func:`build_entry`.
         root: Volume root for relative storage, or empty.
+        from_plugin: True when a plugin named the group, not the user.
         transfer: Optional copy step, see above.
         progress: Called before each file.
         cancelled: Stops the run when it returns True; files imported so far
@@ -218,6 +220,8 @@ def import_paths(
             if entry is None:
                 result.skipped_no_ai += 1
                 continue
+            if from_plugin:
+                entry.import_group = group
             if index.is_known(path_key, entry.ai_meta, entry.content_hash):
                 result.duplicates += 1
                 continue

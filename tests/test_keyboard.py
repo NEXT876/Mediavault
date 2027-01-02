@@ -206,3 +206,34 @@ def test_window_size_and_sort_order_survive_a_restart(window):
     window.restore_view()
 
     assert (window.height(), window.combo_sort.currentIndex()) == (700, 1)
+
+
+def test_the_button_hides_only_groups_made_by_imports(window):
+    window.db.add_many(
+        [
+            MediaItem("a", image_path="/x/1.png", group="search", import_group="search"),
+            MediaItem("b", image_path="/x/2.png", group="mine"),
+        ]
+    )
+    window.refresh_data()
+    shown = len(window.grid.cards)
+
+    def offered():
+        return {"search", "mine"} & {
+            window.combo_group.itemText(i) for i in range(window.combo_group.count())
+        }
+
+    assert offered() == {"search", "mine"}
+    window.combo_group.setCurrentText("search")
+    window.btn_import_groups.click()
+    assert offered() == {"mine"} == {"search", "mine"} & set(window._groups())
+    # The filter falls back to all groups, and no entry disappears.
+    assert window.combo_group.currentText() == ALL_GROUPS
+    assert len(window.grid.cards) == shown
+
+    window._save_view()
+    window.btn_import_groups.click()
+    assert offered() == {"search", "mine"}
+    window.restore_view()
+    window.refresh_data()
+    assert offered() == {"mine"}

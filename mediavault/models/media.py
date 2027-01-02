@@ -1,5 +1,6 @@
 """Media entries: the kind of an entry and the entry itself."""
 
+import re
 from collections.abc import Mapping
 from dataclasses import asdict, dataclass, field, fields
 from enum import Enum
@@ -7,6 +8,9 @@ from typing import Any
 
 # Highest score that still counts as sorted out; mobile/logic.js has the same value.
 SORTED_OUT_MAX = 20
+
+# Downloads of an import plugin are stored as "<key>/<key>_<post id>.<ext>".
+_IMPORTED_FILE = re.compile(r"(?:^|[\\/])([^\\/]+)[\\/]\1_[^\\/]+$")
 
 
 class MediaType(str, Enum):
@@ -46,6 +50,8 @@ class MediaItem:
         last_watched: Unix time of the last viewing, 0 if never.
         rating_count: How often the entry was rated.
         group: Optional single group name used for filtering and random picks.
+        import_group: Group name a plugin import gave the entry, else empty. It
+            stays when the user changes ``group``.
         ai_meta: Generation metadata of AI images (prompt, model, seed …).
         content_hash: :func:`importer.content_hash` of the file, used for
             duplicate detection and as the thumbnail cache key.
@@ -61,6 +67,7 @@ class MediaItem:
     last_watched: float = 0.0
     rating_count: int = 0
     group: str = ""
+    import_group: str = ""
     ai_meta: dict[str, Any] = field(default_factory=dict)
     content_hash: str = ""
 
@@ -112,7 +119,11 @@ class MediaItem:
         for key, convert in _NUMBER_FIELDS.items():
             if key in known:
                 known[key] = convert(known[key])
-        return cls(**known)
+        entry = cls(**known)
+        # Written before the field existed: the file name tells an import.
+        if "import_group" not in data and _IMPORTED_FILE.search(entry.file_path or ""):
+            entry.import_group = entry.group
+        return entry
 
 
 _ITEM_FIELDS = frozenset(field.name for field in fields(MediaItem))

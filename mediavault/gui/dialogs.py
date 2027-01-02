@@ -832,6 +832,7 @@ class GroupRandomDialog(QDialog):
         parent: QWidget | None,
         db: MediaDatabase,
         unchecked: Iterable[str] = (),
+        groups: Iterable[str] | None = None,
     ) -> None:
         """Initialize the dialog with the groups of ``db``.
 
@@ -839,9 +840,11 @@ class GroupRandomDialog(QDialog):
             parent: Parent window.
             db: Database to draw from.
             unchecked: ``unchecked`` of the previous dialog.
+            groups: Groups to offer; None for all of ``db``.
         """
         super().__init__(parent)
         self.db = db
+        self._groups = list(db.get_all_groups() if groups is None else groups)
         self.unchecked = set(unchecked)
         self.result_pool: list[MediaItem] = []
         self.smart = False
@@ -854,7 +857,7 @@ class GroupRandomDialog(QDialog):
         """Build group checkboxes, type selection and action buttons."""
         layout = form_layout(self, 12)
 
-        groups = self.db.get_all_groups()
+        groups = list(self._groups)
         if any(not entry.group.strip() for entry in self.db.snapshot()):
             groups.append("")
         scroll, self.group_boxes = group_checklist(groups)

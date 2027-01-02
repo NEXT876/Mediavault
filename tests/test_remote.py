@@ -7,7 +7,13 @@ import pytest
 from mediavault import library, remote
 from mediavault.config import APP_DIR
 from mediavault.database import MediaDatabase
-from mediavault.models import MODE_NORMAL, FetchResult, LibraryRoot, RemotePost
+from mediavault.models import (
+    MODE_NORMAL,
+    FetchResult,
+    LibraryRoot,
+    MediaItem,
+    RemotePost,
+)
 from mediavault.plugins import run_fetch
 from mediavault.remote import (
     download_and_import,
@@ -345,3 +351,29 @@ def test_scan_during_a_download_keeps_the_group(tmp_path):
 
     assert (result.imported, result.duplicates) == (2, 0)
     assert [entry.group for entry in db.entries] == ["tag", "tag"]
+    assert db.get_import_groups() == {"tag"}
+
+
+def test_only_groups_made_by_imports_count_as_import_groups(tmp_path):
+    def stored(path, group, **extra):
+        return MediaItem.from_dict(
+            {"title": "x", "image_path": path, "group": group, **extra}
+        )
+
+    db = MediaDatabase(str(tmp_path / "db.json"))
+    db.add_many(
+        [
+            stored("/lib/src/src_1.png", "search"),  # from before the field existed
+            stored("lib\\src\\src_2.png", "stick"),
+            stored("/lib/src/src_3.png", "mixed"),
+            stored("/lib/own.png", "mixed"),
+            # Imported, then put into another group by hand.
+            stored("/lib/src/src_4.png", "mine", import_group="search"),
+            stored("/lib/src/src_5.png", ""),
+        ]
+    )
+
+    assert db.get_import_groups() == {"search", "stick"}
+    reloaded = MediaDatabase(db.filepath)
+    reloaded.load()
+    assert reloaded.get_import_groups() == {"search", "stick"}

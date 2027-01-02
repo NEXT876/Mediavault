@@ -190,6 +190,7 @@ def download_and_import(
                 group=post.group or fallback_group,
                 mode=MODE_NORMAL,
                 root=root,
+                from_plugin=True,
             )
             result.imported += imported.added
             result.duplicates += imported.duplicates

@@ -223,6 +223,15 @@ class MediaDatabase:
         """Return all non-empty group names in sorted order."""
         return sorted({e.group for e in self.snapshot() if e.group.strip()})
 
+    def get_import_groups(self) -> set[str]:
+        """Return the groups that only plugin imports made.
+
+        A group with at least one entry the user put there is the user's own.
+        """
+        entries = [e for e in self.snapshot() if e.group.strip()]
+        own = {e.group for e in entries if e.group != e.import_group}
+        return {e.group for e in entries} - own
+
     def get_random(
         self,
         pool: list[MediaItem],

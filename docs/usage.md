@@ -24,6 +24,10 @@
 
 Ctrl+A, Ctrl+R, Esc, Delete and the tile keys only work on the library grid page.
 
+Plugin imports make one group per search. "Import-Gruppen" next to the group
+filter switches them off in the filter, the group random, the prize wheel and the
+batch group dialog. Entries stay visible, and so do groups you made yourself.
+
 In the detail view:
 
 | Shortcut | Action |
