@@ -6,6 +6,8 @@ import subprocess
 from collections.abc import Callable
 from dataclasses import dataclass, field
 
+from mediavault.scanner import DATA_DIR
+
 # Lines of ``--dry-run``: "<file>: Skipped copy|delete|update as --dry-run ...".
 _PLANNED = re.compile(r"NOTICE: (.+?): Skipped (copy|delete|update|move)\b")
 _PERCENT = re.compile(r"(\d+)%, (.*)$")
@@ -13,11 +15,15 @@ _PERCENT = re.compile(r"(\d+)%, (.*)$")
 
 @dataclass
 class Preview:
-    """What a sync would do: files to copy or update, files to delete, examples."""
+    """What a sync would do: files to copy or update, files to delete, examples.
+
+    ``app_only`` is True while only the app's own phone data would change.
+    """
 
     copies: int = 0
     deletes: int = 0
     names: list[str] = field(default_factory=list)
+    app_only: bool = True
 
     @property
     def empty(self) -> bool:
@@ -59,6 +65,8 @@ def preview(remote: str, folder: str) -> Preview:
             plan.deletes += 1
         else:
             plan.copies += 1
+        if not name.startswith(f"{DATA_DIR}/"):
+            plan.app_only = False
         plan.names.append(
             f"{'löschen' if action == 'delete' else 'übertragen'}: {name}"
         )
@@ -83,3 +91,14 @@ def bisync(
             report(int(found.group(1)), found.group(2))
     if proc.wait():
         raise _fail("".join(tail))
+
+
+def push_app_data(remote: str, folder: str) -> None:
+    """Sync the phone data the app wrote after the main sync, without asking.
+
+    Otherwise the next sync would find it as a change. Does nothing when media
+    files changed too: those need the user's confirmation.
+    """
+    plan = preview(remote, folder)
+    if plan.app_only and not plan.empty:
+        bisync(remote, folder)

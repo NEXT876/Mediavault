@@ -35,6 +35,24 @@ def test_preview_failure(monkeypatch):
         cloud_sync.preview("mega:x", "/tmp/x")
 
 
+@pytest.mark.parametrize(
+    ("names", "synced"),
+    [
+        (["_MediaVault/phone.json", "_MediaVault/thumbs/a.webp"], True),
+        (["_MediaVault/phone.json", "a.mp4"], False),  # media needs a confirmation
+        ([], False),
+    ],
+)
+def test_push_app_data_syncs_only_the_apps_own_files(monkeypatch, names, synced):
+    monkeypatch.setattr(cloud_sync.shutil, "which", lambda _name: "/bin/rclone")
+    out = "".join(f"NOTICE: {n}: Skipped delete as --dry-run is set\n" for n in names)
+    monkeypatch.setattr(subprocess, "run", _fake_run(out))
+    calls = []
+    monkeypatch.setattr(cloud_sync, "bisync", lambda *args: calls.append(args))
+    cloud_sync.push_app_data("mega:x", "/tmp/x")
+    assert bool(calls) is synced
+
+
 def test_config_keeps_remote():
     cfg = config_from_dict({"name": "a", "cloud_sync": "mega:goon"})
     assert cfg.cloud_sync == "mega:goon"

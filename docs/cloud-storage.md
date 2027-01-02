@@ -25,6 +25,8 @@ rclone mount remote:Media ~/Cloud --vfs-cache-mode full --vfs-cache-max-size 20G
 
 A config can name an rclone remote (for example `mega:Media`). "Ordner
 synchronisieren" then runs `rclone bisync` with `--size-only`, shows what
-would be copied or deleted, and asks before it starts. rclone must be
+would be copied or deleted, and asks before it starts. The phone data
+(`_MediaVault/`) that the app updates afterwards is synced without asking.
+rclone must be
 installed. Before the first run of a folder and remote pair, run
 `rclone bisync <remote> <folder> --resync` once by hand.

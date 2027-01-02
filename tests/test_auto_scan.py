@@ -18,11 +18,14 @@ class _Window:
 
     auto_scan_folder = MainWindow.auto_scan_folder
     _on_auto_scanned = MainWindow._on_auto_scanned
+    _report_sync = MainWindow._report_sync
 
     def __init__(self, ai=False, available=True):
-        self.config = SimpleNamespace(is_ai=ai, mode="normal", volume_uuid="")
+        self.config = SimpleNamespace(
+            is_ai=ai, mode="normal", volume_uuid="", cloud_sync=""
+        )
         self.db = object()
-        self.location = SimpleNamespace(available=available)
+        self.location = SimpleNamespace(available=available, folder="/lib")
         self.calls = []
 
     def _locate(self):
@@ -91,6 +94,28 @@ def test_sync_button_reports_the_result(monkeypatch):
 
     assert window.calls == ["phone", "refresh", "synced"]
     assert shown == ["2 neu, 3 entfernt (Datei gelöscht), 4 doppelte Dateien gelöscht"]
+
+
+def test_cloud_sync_pushes_the_phone_data_before_reporting(monkeypatch):
+    """Data written after the cloud sync must not wait for the next one."""
+    pending = _capture_worker(monkeypatch)
+    shown = []
+    for kind in ("information", "warning"):
+        monkeypatch.setattr(
+            main_window.QMessageBox, kind, lambda *args: shown.append(args[2])
+        )
+    window = _Window()
+    window.config.cloud_sync = "mega:x"
+    window._on_folder_synced = lambda added: window.calls.append("synced")
+
+    window.auto_scan_folder(report=True)
+    result = SimpleNamespace(added=0, duplicates=0, removed=0, cleaned=0)
+    pending[0](SimpleNamespace(error=None, result=result))
+    assert window.calls == ["phone", "refresh"] and shown == []
+
+    pending[1](SimpleNamespace(error=RuntimeError("offline"), result=None))
+    assert window.calls == ["phone", "refresh", "synced"]
+    assert "offline" in shown[0] and shown[1].startswith("0 neu")
 
 
 def test_duplicate_auto_scan_for_same_db_is_skipped(monkeypatch):

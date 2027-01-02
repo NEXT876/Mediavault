@@ -840,11 +840,37 @@ class MainWindow(QMainWindow):
         self.refresh_data()
         if not report:
             return
+        if worker.error is None and self.config.cloud_sync:
+            # The scan and the phone export changed files after the cloud sync.
+            run_with_progress(
+                self,
+                "Gleiche Handy-Daten mit der Cloud ab …",
+                cloud_sync.push_app_data,
+                lambda push: self._report_sync(worker, push.error),
+                remote=self.config.cloud_sync,
+                folder=location.folder,
+            )
+            return
+        self._report_sync(worker)
+
+    def _report_sync(
+        self, worker: Worker, cloud_error: Exception | None = None
+    ) -> None:
+        """Show the result of a folder sync and record its time.
+
+        Args:
+            worker: The finished folder scan.
+            cloud_error: Why the phone data could not be synced afterwards.
+        """
         plan, self._cloud_plan = getattr(self, "_cloud_plan", None), None
         title = "Ordner synchronisieren"
         if worker.error is not None:
             QMessageBox.warning(self, title, f"Fehler beim Durchsuchen: {worker.error}")
             return
+        if cloud_error is not None:
+            QMessageBox.warning(
+                self, title, f"Cloud-Abgleich fehlgeschlagen:\n{cloud_error}"
+            )
         self._on_folder_synced(False)
         result = worker.result
         cloud = (
