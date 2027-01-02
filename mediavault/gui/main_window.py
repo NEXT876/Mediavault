@@ -359,6 +359,7 @@ class MainWindow(QMainWindow):
         self.combo_group.setAccessibleName("Gruppe")
         self.combo_group.currentTextChanged.connect(self.refresh_data)
         self.btn_import_groups = button("", "secondary", self.refresh_data)
+        self.btn_import_groups.setProperty("toggle", True)
         self.btn_import_groups.setCheckable(True)
         self.btn_import_groups.setChecked(True)
         self.combo_sort = QComboBox()

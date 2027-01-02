@@ -223,6 +223,10 @@ QPushButton[variant="primary"]:disabled {
     color: $text_muted;
 }
 QPushButton[variant="secondary"] { background-color: transparent; }
+/* A switch has the edge of the fields next to it, in color while it is on. */
+QPushButton[toggle="true"] { border-color: $field_border; }
+QPushButton[toggle="true"]:checked { border-color: $accent; }
+QPushButton[toggle="true"]:disabled { border-color: $border; }
 QPushButton[variant="danger"] {
     background-color: $danger;
     color: #ffffff;
