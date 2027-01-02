@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {
-  mediaKind, showsAsImage, fingerprint, fingerprintTime, videoKey, contentKey, parseRange, knownContent, mimeType, collectMedia, listFolders, sortEntries, uniqueName, isNetworkError,
+  plural, mediaKind, showsAsImage, fingerprint, fingerprintTime, videoKey, contentKey, parseRange, knownContent, mimeType, collectMedia, listFolders, sortEntries, uniqueName, isNetworkError,
   DATA_DIR, relPath, applyEvents, scoreTier, smartWeight, pickRandom, targetAngle, randomPool, parseEntries, contrastColor, labelFlipped, liveBatches, reloadOnReturn, RELOAD_AFTER, isBlankFrame,
   createViewerGestures, PINCH_COOLDOWN_MS, retryPause,
 } from './logic.js'
@@ -432,4 +432,9 @@ test('sorted-out items never enter the random pool, unknown files do', () => {
   const pool = groups => randomPool(nodes, { kinds: ['image'], groups }, n => items[n.name]).map(n => n.name)
   assert.deepEqual(pool(null), ['ok.jpg', 'new.jpg'])
   assert.deepEqual(pool(['G']), ['ok.jpg'])
+})
+
+test('plural', () => {
+  assert.equal(plural(1, 'Datei', 'Dateien'), '1 Datei')
+  assert.equal(plural(0, 'Datei', 'Dateien'), '0 Dateien')
 })

@@ -14,6 +14,7 @@ function draw() {
   // a rating during the session may have sorted items out; when none is left, stay on the current one
   const pool = sess.pool.filter(n => !sortedOut(scores.item(n)))
   const node = pickRandom(pool, sess.weightOf, recent) ?? sess.history[sess.pos]
+  if (!node) return null
   recent = [...recent.filter(n => n !== node), node].slice(-RECENT_PICKS)
   sess.history.length = sess.pos + 1 // a new pick after going back drops the forward history
   sess.history.push(node)
@@ -34,5 +35,14 @@ export function begin(folder, { kinds, groups = null, smart }) {
 }
 
 export const again = draw
+export const hasPrev = () => sess?.pos > 0
+// A deleted item leaves the pool and the history.
+export function drop(node) {
+  recent = recent.filter(n => n !== node)
+  if (!sess) return
+  sess.pool = sess.pool.filter(n => n !== node)
+  sess.pos -= sess.history.slice(0, sess.pos + 1).filter(n => n === node).length
+  sess.history = sess.history.filter(n => n !== node)
+}
 export const prev = () => sess.pos > 0 ? sess.history[--sess.pos] : null
 export const next = () => sess.pos < sess.history.length - 1 ? sess.history[++sess.pos] : draw()

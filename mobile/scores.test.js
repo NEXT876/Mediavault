@@ -226,3 +226,24 @@ test('scores: files differing only in case keep their own score and events', () 
   assert.equal(scores.item(lower).score, 10)
   scores.activate(null)
 })
+
+test('scores: undo takes back queued ratings, but not ones already in a batch', async () => {
+  env.storage.clear()
+  const lib = makeLib({
+    items: { 'a.jpg': { title: 'A', type: 'image', score: 92, watched: 1, last_watched: 10, ratings: 0 } },
+  })
+  const node = makeFile(lib.root, 'a.jpg')
+  scores.activate(lib)
+  const kept = scores.record(node, 'rate', 1)
+  const taken = [scores.record(node, 'rate', 1), scores.record(node, 'set', 5)]
+  assert.equal(scores.item(node).score, 5)
+  assert.equal(scores.undo(node, taken), true)
+  assert.equal(scores.item(node).score, 82)
+  assert.equal(scores.item(node).ratings, 1)
+  assert.equal(JSON.parse(env.storage.get('mv-queue:root1')).length, 1)
+
+  await scores.flush()
+  assert.equal(scores.undo(node, [kept]), false)
+  assert.equal(scores.item(node).score, 82)
+  scores.activate(null)
+})

@@ -85,6 +85,20 @@ export function record(node, kind, value) {
   cache.delete(node)
   schedule(s)
   listener?.(node)
+  return e
+}
+
+// Takes back events returned by record(). False, and nothing changes, once one of them is in a batch: it may be on MEGA.
+export function undo(node, events) {
+  const s = S
+  if (!s || !events.every(e => s.queue.includes(e))) return false
+  s.queue = s.queue.filter(e => !events.includes(e))
+  const key = exportKey(node)
+  s.byPath.set(key, s.byPath.get(key).filter(e => !events.includes(e)))
+  write(s.qKey, s.queue)
+  cache.delete(node)
+  listener?.(node)
+  return true
 }
 
 const schedule = s => { clearTimeout(s.timer); s.timer = setTimeout(flush, FLUSH_DELAY) }

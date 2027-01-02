@@ -113,6 +113,8 @@ export const liveBatches = (sent, applied, uploaded) =>
 export const SORTED_OUT_MAX = 20
 export const sortedOut = item => !!item && item.score <= SORTED_OUT_MAX
 
+export const plural = (n, one, many) => `${n} ${n === 1 ? one : many}`
+
 export const scoreTier = score => (score >= 75 ? 'high' : score >= 50 ? 'mid' : score >= 25 ? 'low' : 'bad')
 
 // Weight of mediavault/database.py get_random; `now` and last_watched are unix seconds.

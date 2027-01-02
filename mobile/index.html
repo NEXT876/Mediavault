@@ -154,9 +154,10 @@
   #sheet .acts { display:flex; gap:8px; }
   #sheet .acts .btn { flex:1; padding-inline:8px; }
   #sheet p { margin:0; }
-  #toast { position:fixed; left:50%; transform:translateX(-50%); bottom:calc(88px + env(safe-area-inset-bottom)); z-index:6; max-width:calc(100% - 32px);
+  #toast { position:fixed; width:max-content; left:50%; transform:translateX(-50%); bottom:calc(88px + env(safe-area-inset-bottom)); z-index:20; max-width:calc(100% - 32px);
     background:var(--surface); color:var(--text); border:1px solid var(--border); border-radius:10px; padding:10px 16px; box-shadow:0 4px 16px rgba(0, 0, 0, .35); }
   @media (min-width:700px) { #toast { bottom:24px; } }
+  html.viewing #toast { bottom:auto; top:calc(68px + env(safe-area-inset-top)); } /* clear of the viewer's controls */
 
   /* wheel: wheel on top (phones, iPad portrait), wheel left and panel right from 1000px (sidebar 240 + room for both) */
   #wheelpage { display:grid; gap:16px; }
@@ -196,17 +197,41 @@
   html.viewing, html.viewing body { overflow:hidden; overscroll-behavior:none; touch-action:pinch-zoom; }
   #viewer { position:fixed; inset:0; width:100%; height:100vh; height:100dvh; overflow:hidden; overscroll-behavior:none; touch-action:pinch-zoom;
     padding-bottom:env(safe-area-inset-bottom); background:#000; z-index:10; display:flex; align-items:center; justify-content:center; }
+  #viewer:focus { outline:none; }
+  #viewer button:active { background:rgba(255,255,255,.35); }
+  #vwait, #vwait img { position:absolute; inset:0; }
+  #vwait { display:flex; align-items:center; justify-content:center; pointer-events:none; }
+  #vwait img { opacity:.45; }
+  .spin { width:40px; height:40px; border-radius:50%; border:4px solid rgba(255,255,255,.35); border-top-color:#fff; filter:drop-shadow(0 0 3px #000);
+    animation:spin 1s linear infinite, appear .2s .3s backwards; } /* quick loads show no spinner */
+  @keyframes spin { to { rotate:1turn; } }
+  @keyframes appear { from { opacity:0; } }
+  @media (prefers-reduced-motion:reduce) { .spin { animation-duration:4s, .2s; } }
+  .vh { position:absolute; width:1px; height:1px; overflow:hidden; clip-path:inset(50%); }
   #vmedia { width:100%; height:100%; display:flex; align-items:center; justify-content:center; }
   #viewer img, #viewer video { width:100%; height:100%; object-fit:contain; display:block; }
   #close { position:absolute; top:max(12px, env(safe-area-inset-top)); right:max(12px, env(safe-area-inset-right));
     width:44px; height:44px; padding:0; border-radius:22px; font-size:20px; /* icon size */ z-index:2;
-    background:rgba(0,0,0,.45); color:#fff; -webkit-backdrop-filter:blur(12px); backdrop-filter:blur(12px); }
+    background:rgba(0,0,0,.62); color:#fff; -webkit-backdrop-filter:blur(12px); backdrop-filter:blur(12px); }
   #vfoot { position:absolute; left:0; right:0; bottom:0; z-index:2; color:#fff;
     padding:32px max(16px, env(safe-area-inset-right)) max(12px, env(safe-area-inset-bottom)) max(16px, env(safe-area-inset-left));
     background:linear-gradient(transparent, rgba(0,0,0,.75)); }
-  #rate { max-width:480px; margin:0 auto 8px; padding:10px; border-radius:12px; text-align:center; background:rgba(0,0,0,.55); -webkit-backdrop-filter:blur(12px); backdrop-filter:blur(12px); }
-  #rstats { margin:0 0 8px; font-size:var(--fs-caption); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  #rate { max-width:480px; margin:0 auto 8px; padding:10px; border-radius:12px; text-align:center; background:rgba(0,0,0,.62); -webkit-backdrop-filter:blur(12px); backdrop-filter:blur(12px); }
+  #rinfo { margin:0 0 8px; min-width:0; }
+  #rinfo p { margin:0; font-size:var(--fs-caption); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  #rinfo #vttl { font-size:var(--fs-body); font-weight:600; }
+  #rline { display:flex; align-items:center; justify-content:center; gap:10px; min-height:24px; }
+  #rate #rundo { flex:none; margin:-10px 0; border:0; background:none; text-decoration:underline; font-size:var(--fs-caption); }
+  #rbtns b, #rbtns small { display:block; line-height:1.2; }
+  #rbtns small { font-size:12px; font-weight:400; }
+  #vnav { display:flex; align-items:center; justify-content:center; gap:12px; max-width:480px; margin:0 auto 8px; }
+  #vnav button { min-width:48px; height:44px; padding:0 16px; border-radius:22px; background:rgba(0,0,0,.62); color:#fff; font-weight:600; }
+  #vnav #vprev, #vnav #vnext { padding:0 0 4px; font-size:28px; /* icon size */ line-height:1; }
+  #vnav button:disabled { opacity:.35; cursor:default; }
+  #vcount { min-width:5em; padding:2px 10px; border-radius:12px; text-align:center; font-size:var(--fs-caption); font-variant-numeric:tabular-nums; background:rgba(0,0,0,.62); }
+  #vcount:empty { visibility:hidden; }
   #rrow, #rbtns, #rform { display:flex; gap:8px; }
+  @media (max-width:359.98px) { #rrow, #rbtns { gap:4px; } #rate #rbtns button { min-width:0; } }
   #rbtns { flex:1; }
   #rate button, #rval { flex:1; min-width:44px; min-height:44px; border-radius:8px; border:1px solid rgba(255,255,255,.35); background:rgba(255,255,255,.14); color:#fff; font-size:var(--fs-body); }
   #rbtns button { font-weight:600; transition:background .2s; }
@@ -214,33 +239,40 @@
   #rform button { flex:0 0 auto; padding:0 16px; }
   #rval { flex:1 1 0; min-width:0; padding:0 12px; text-align:center; background:rgba(0,0,0,.5); }
   #rate #rset { flex:0 0 48px; min-width:44px; font-size:18px; /* icon size */ line-height:1; display:flex; align-items:center; justify-content:center; }
-  @media (max-height:500px) { #rstats { display:none; } #rate { padding:6px; margin-bottom:4px; } #vfoot { padding-top:8px; } }
+  @media (max-height:500px) { /* landscape phones: title and score beside the buttons, arrows at the top */
+    #rate { display:flex; align-items:center; gap:12px; max-width:640px; padding:6px 10px; margin-bottom:4px; }
+    #rinfo { flex:1; margin:0; text-align:left; }
+    #rline { justify-content:flex-start; }
+    #rstats .more { display:none; }
+    #rrow, #rform { flex:0 1 340px; }
+    #vfoot { padding-top:8px; }
+    #vnav { position:fixed; top:max(12px, env(safe-area-inset-top)); left:max(12px, env(safe-area-inset-left)); margin:0; }
+  }
+  #vbar { max-width:640px; margin:0 auto; padding:0 10px; border-radius:12px; background:rgba(0,0,0,.62); }
   #vbar .row { display:flex; align-items:center; gap:10px; }
-  #vbar .row + .row { justify-content:center; gap:28px; margin-top:4px; }
+  #vbar .row + .row { justify-content:center; gap:20px; position:relative; }
   #vbar span { font-size:var(--fs-caption); font-variant-numeric:tabular-nums; min-width:3.2em; }
   #vbar span:last-child { text-align:right; }
   #vbar button { width:44px; height:44px; padding:0; margin:0; border-radius:22px; background:none; color:#fff; font-weight:400; font-size:var(--fs-body); }
   #vplay { font-size:26px !important; } /* icon size */
-  #loop { font-size:22px !important; /* icon size */ color:rgba(255,255,255,.55) !important; position:absolute; right:max(16px, env(safe-area-inset-right)); }
-  #loop[aria-pressed="true"] { color:var(--primary) !important; }
-  #speed { width:auto !important; padding:0 6px !important; font-variant-numeric:tabular-nums; color:rgba(255,255,255,.55) !important; position:absolute; left:max(16px, env(safe-area-inset-left)); }
-  #speed[aria-pressed="true"] { color:var(--primary) !important; }
-  #vseek { flex:1; width:auto; margin:0; padding:0; height:28px; border:0; background:none; -webkit-appearance:none; appearance:none; touch-action:pan-x; }
+  #loop { font-size:22px !important; /* icon size */ position:absolute; right:0; }
+  #vbar #speed { width:auto; min-width:44px; padding:0 8px; font-variant-numeric:tabular-nums; position:absolute; left:0; }
+  #vbar [aria-pressed="true"] { background:#fff; color:#111; font-weight:600; } /* filled, so the state does not rest on hue */
+  #vseek { flex:1; min-width:0; width:auto; margin:0; padding:0; height:44px; border:0; background:none; -webkit-appearance:none; appearance:none; touch-action:pan-x; }
   #vseek::-webkit-slider-runnable-track { height:4px; border-radius:2px;
     background:linear-gradient(to right, #fff var(--p, 0%), rgba(255,255,255,.35) var(--p, 0%)); }
   #vseek::-webkit-slider-thumb { -webkit-appearance:none; width:16px; height:16px; margin-top:-6px; border-radius:8px; background:#fff; }
-  #again { position:absolute; top:max(12px, env(safe-area-inset-top)); left:max(12px, env(safe-area-inset-left)); height:44px; padding:0 16px; border-radius:22px; z-index:2;
-    font-weight:600; background:rgba(0,0,0,.45); color:#fff; -webkit-backdrop-filter:blur(12px); backdrop-filter:blur(12px); }
   #vdel { position:absolute; top:max(12px, env(safe-area-inset-top)); right:calc(max(12px, env(safe-area-inset-right)) + 56px);
     width:44px; height:44px; padding:0; border-radius:22px; font-size:20px; /* icon size */ z-index:2;
-    background:rgba(0,0,0,.45); color:#fff; -webkit-backdrop-filter:blur(12px); backdrop-filter:blur(12px); }
-  #close, #vdel, #again, #vfoot { transition:opacity .25s; }
-  #viewer.idle #close, #viewer.idle #vdel, #viewer.idle #again, #viewer.idle #vfoot { opacity:0; pointer-events:none; }
+    background:rgba(0,0,0,.62); color:#fff; -webkit-backdrop-filter:blur(12px); backdrop-filter:blur(12px); }
+  #close, #vdel, #vfoot { transition:opacity .25s; }
+  #viewer.idle #close, #viewer.idle #vdel, #viewer.idle #vfoot { opacity:0; pointer-events:none; }
   #vprog { position:absolute; left:0; right:0; bottom:0; height:4px; width:100%; appearance:none; border:0; background:#333; }
   #vprog::-webkit-progress-bar { background:#333; }
   #vprog::-webkit-progress-value { background:#eee; }
   #vprog::-moz-progress-bar { background:#eee; }
-  #vmsg { position:absolute; background:var(--danger); color:#fff; border-radius:8px; margin:16px; padding:8px 12px; text-align:center; }
+  #vmsg { position:absolute; z-index:1; max-width:calc(100% - 32px); background:var(--danger); color:#fff; border-radius:10px; padding:12px 16px; text-align:center; }
+  #vmsg .btn { display:block; width:100%; margin-top:10px; }
 </style>
 </head>
 <body>
@@ -348,13 +380,21 @@
 </div>
 <dialog id="sheet" aria-labelledby="sheet-title"></dialog>
 <p id="toast" role="status" hidden></p>
-<div id="viewer" hidden>
+<div id="viewer" role="dialog" aria-modal="true" aria-label="Ansicht" tabindex="-1" hidden>
   <button id="close" aria-label="Schließen">✕</button>
   <button id="vdel" aria-label="Löschen">🗑&#xFE0E;</button>
-  <button id="again" hidden>🎲 Nochmal</button>
   <div id="vfoot">
-    <div id="rate" hidden>
-      <p id="rstats" aria-live="polite"></p>
+    <div id="vnav">
+      <button id="vprev" aria-label="Vorheriges">‹</button>
+      <span id="vcount"></span>
+      <button id="again" hidden>⚄&#xFE0E; Nochmal</button>
+      <button id="vnext" aria-label="Nächstes">›</button>
+    </div>
+    <div id="rate">
+      <div id="rinfo">
+        <p id="vttl"></p>
+        <div id="rline"><p id="rstats" aria-live="polite"></p><button id="rundo" hidden>Rückgängig</button></div>
+      </div>
       <div id="rrow"><div id="rbtns"></div><button id="rset" aria-label="Score setzen">✎&#xFE0E;</button></div>
       <form id="rform" hidden>
         <input id="rval" type="number" inputmode="numeric" min="1" max="100" step="1" required aria-label="Score (1–100)">
@@ -374,8 +414,9 @@
     </div>
   </div>
   <div id="vmedia"></div>
-  <progress id="vprog" max="1" value="0"></progress>
-  <p id="vmsg" hidden></p>
+  <progress id="vprog" max="1" value="0" aria-label="Datei wird geladen"></progress>
+  <div id="vwait" role="status" hidden><img id="vthumb" alt="" hidden><span class="spin"></span><span class="vh">Lädt …</span></div>
+  <div id="vmsg" role="alert" hidden><span id="vmsg-text"></span><button id="vretry" class="btn">Erneut versuchen</button></div>
 </div>
 <script type="module" src="app.js"></script>
 </body>

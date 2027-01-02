@@ -1,4 +1,4 @@
-import { login, restoreSession, logout, getFile, streamUrl, stopStream, answerRange, STREAM_MIN, cachedThumb, makeThumb, exportThumb, trash, upload, epoch, findLibrary, loadExport, cachedExport, saveCachedExport } from './mega.js'
+import { login, restoreSession, logout, getFile, streamUrl, stopStream, answerRange, STREAM_MIN, streamFailed, cachedThumb, makeThumb, exportThumb, trash, upload, epoch, findLibrary, loadExport, cachedExport, saveCachedExport } from './mega.js'
 import { DATA_DIR, mediaKind, showsAsImage, knownContent, collectMedia, listFolders, sortEntries, isNetworkError, scoreTier, sortedOut, relPath, retryPause, reloadOnReturn, createViewerGestures } from './logic.js'
 import * as scores from './scores.js'
 import { showRating, render as renderRating } from './rating.js'
@@ -91,8 +91,9 @@ function clearLibRetry() {
 
 function syncViewerRating() {
   if (!shown) return
-  showRating(shown)
-  $('vfoot').hidden = $('vbar').hidden && $('rate').hidden
+  showRating(shown, !state.lib ? ''
+    : !state.lib.export ? 'Bewerten geht erst, wenn die Daten vom PC geladen sind.'
+    : state.lib.cached ? '' : 'Noch nicht bewertbar: MediaVault am PC einmal starten.')
 }
 
 function applyLibrary(found, data, { cached = false } = {}) {
@@ -327,6 +328,7 @@ scores.onChange(node => {
   // a rating can move the item into or out of the shown list
   if (inGrid(node) !== state.entries.includes(node)) renderGrid()
   renderRating()
+  renderPosition()
 })
 
 const gridTab = () => store.get('mv-tab') === 'video' ? 'video' : 'image'
@@ -380,7 +382,7 @@ const uploads = { items: [], done: 0, running: false, skipped: [], failed: [], d
 function pickFiles() {
   if (!uploads.running) {
     const msg = $('up-msg')
-    msg.textContent = 'Das iPhone bereitet die Auswahl vor … bei Videos kann das eine Weile dauern.'
+    msg.textContent = 'Das Gerät bereitet die Auswahl vor … bei Videos kann das eine Weile dauern.'
     msg.classList.remove('err')
     msg.hidden = false
   }
@@ -515,6 +517,18 @@ function openViewer(i) {
   openNode(state.entries[i])
 }
 
+// "3 / 18" and the arrows; in a random session "Nochmal" takes the place of counter and next arrow
+function renderPosition() {
+  if (!shown) return
+  const inSession = random.active()
+  $('again').hidden = !inSession
+  $('vcount').hidden = $('vnext').hidden = inSession
+  const at = state.entries.indexOf(shown)
+  $('vcount').textContent = at < 0 ? '' : `${at + 1} / ${state.entries.length}`
+  $('vprev').disabled = inSession ? !random.hasPrev() : current <= 0
+  $('vnext').disabled = at < 0 ? current >= state.entries.length : at >= state.entries.length - 1
+}
+
 // left/right: the neighbour in the grid, or in the random history (left = next pick, right = previous one)
 function step(d) {
   // a shown item that left the list: its old position now holds the next one
@@ -524,6 +538,23 @@ function step(d) {
 }
 
 let shown = null // node in the viewer
+let opener = null // what had the focus before the viewer opened
+
+function viewerError(text, retry) {
+  $('vwait').hidden = $('vprog').hidden = true
+  $('vmsg-text').textContent = text
+  $('vretry').hidden = !retry
+  $('vmsg').hidden = false
+}
+$('vretry').onclick = () => openNode(shown)
+
+// The grid's preview (if loaded) and a spinner until the picture or the first frame is there
+function showWaiting(node) {
+  const src = state.tiles.get(node)?.thumb.querySelector('img')?.src
+  $('vthumb').hidden = !src
+  if (src) $('vthumb').src = src
+  $('vwait').hidden = false
+}
 
 async function openNode(node) {
   shown = node
@@ -532,12 +563,23 @@ async function openNode(node) {
   ctrl = new AbortController()
   clearMedia()
   gestures.reset(viewportScale())
-  $('again').hidden = !random.active()
-  $('viewer').hidden = false
-  document.documentElement.classList.add('viewing')
+  if ($('viewer').hidden) {
+    opener = document.activeElement
+    $('viewer').hidden = false
+    $('s-lib').inert = true // the library behind is out of reach for keyboard and VoiceOver
+    document.documentElement.classList.add('viewing')
+    $('viewer').focus({ preventScroll: true })
+  }
   $('vmsg').hidden = true
+  showWaiting(node)
+  renderPosition()
   chrome(true)
-  scores.record(node, 'view') // viewing on the phone counts
+  // viewing on the phone counts, but only what could be seen
+  const ready = () => {
+    if (me !== token) return
+    $('vwait').hidden = true
+    scores.record(node, 'view')
+  }
   $('vbar').hidden = showsAsImage(node.name)
   syncViewerRating()
   $('vseek').value = 0
@@ -559,14 +601,22 @@ async function openNode(node) {
       el.onplay = el.onpause = () => { chrome(true); syncBar() }
       el.ontimeupdate = syncBar
       el.preload = 'auto'
-      el.onerror = () => { if (!el.isConnected) return; $('vmsg').textContent = 'Dieses Format kann das iPhone nicht abspielen.'; $('vmsg').hidden = false }
+      el.onwaiting = () => { $('vthumb').hidden = true; $('vwait').hidden = false }
+      el.onplaying = el.oncanplay = el.onseeked = () => { $('vwait').hidden = true }
+      el.onerror = () => {
+        if (!el.isConnected) return
+        const lost = el.error?.code === MediaError.MEDIA_ERR_NETWORK || !navigator.onLine || (stream && streamFailed())
+        viewerError(lost ? 'Die Verbindung wurde unterbrochen.' : 'Dieses Format kann das Gerät nicht abspielen.', lost)
+      }
     } else {
       el = new Image()
-      el.alt = node.name
+      el.alt = scores.title(node)
+      el.onload = ready
+      el.onerror = () => { if (el.isConnected) viewerError('Dieses Bild kann das Gerät nicht anzeigen.') }
     }
     // a tiny seek makes iOS paint the first frame instead of a black box before play is tapped
     // (a '#t=' fragment on the blob URL breaks loading in Safari)
-    if (el.tagName === 'VIDEO') el.onloadedmetadata = () => { el.currentTime = 0.001; syncBar() }
+    if (el.tagName === 'VIDEO') el.onloadedmetadata = () => { el.currentTime = 0.001; syncBar(); ready() }
     el.src = stream || viewUrl
     $('vmedia').replaceChildren(el)
     $('vprog').hidden = true
@@ -580,13 +630,12 @@ async function openNode(node) {
     }
   } catch (e) {
     if (me !== token || e?.name === 'AbortError') return
-    $('vprog').hidden = true
-    $('vmsg').textContent = 'Konnte die Datei nicht laden.'
-    $('vmsg').hidden = false
+    viewerError(isNetworkError(e) || !navigator.onLine ? 'Keine Verbindung. Die Datei ist noch nicht geladen.' : 'Konnte die Datei nicht laden.', true)
   }
 }
 
 function closeViewer() {
+  const last = shown
   shown = null
   random.end()
   token++
@@ -595,7 +644,11 @@ function closeViewer() {
   gestures.reset(viewportScale())
   showRating(null)
   $('viewer').hidden = true
+  $('s-lib').inert = false
   document.documentElement.classList.remove('viewing')
+  const tile = VIEWS[state.page] === 'library' && state.tiles.get(last)
+  ;(tile || opener)?.focus?.()
+  opener = null
 }
 
 // ---- video bar ----
@@ -634,6 +687,9 @@ function chrome(show) {
   const v = $('vmedia').querySelector('video')
   if (show && v && !v.paused) idleTimer = setTimeout(() => $('viewer').classList.add('idle'), 3000)
 }
+// a mouse or trackpad and the keyboard bring hidden controls back too
+$('viewer').addEventListener('pointermove', e => { if (e.pointerType !== 'touch') chrome(true) })
+$('viewer').addEventListener('focusin', () => chrome(true))
 $('viewer').addEventListener('touchstart', e => gestures.onTouchStart(e, touchCtx(e)), { passive: true })
 $('viewer').addEventListener('touchmove', e => gestures.onTouchMove(e, { scale: viewportScale() }), { passive: true })
 $('viewer').addEventListener('touchend', e => {
@@ -650,23 +706,35 @@ window.visualViewport?.addEventListener('resize', () => {
   if (!$('viewer').hidden) gestures.onViewportScale(viewportScale())
 })
 $('close').onclick = closeViewer
+$('vprev').onclick = () => step(-1)
+$('vnext').onclick = () => step(1)
 $('vdel').onclick = async () => {
   const node = shown
   if (!node || !confirm(`„${scores.title(node)}“ löschen? Es landet im MEGA-Papierkorb und verschwindet auch am PC.`)) return
   $('vdel').disabled = true
+  toast('Wird gelöscht …')
   try {
     await trash(node)
-    closeViewer()
-    renderGrid()
+    random.drop(node)
+    renderGrid() // moves `current` to the item after the deleted one
+    if (shown === node) { // not when the user has gone on meanwhile
+      const next = random.active() ? random.again() : state.entries[Math.min(current, state.entries.length - 1)]
+      if (!next) closeViewer()
+      else if (random.active()) openNode(next)
+      else openViewer(state.entries.indexOf(next))
+    } else renderPosition()
+    toast('In den MEGA-Papierkorb verschoben.')
   } catch (e) {
     console.error('delete failed', e)
-    $('vmsg').textContent = isNetworkError(e) ? 'Offline – nicht gelöscht.' : 'Löschen fehlgeschlagen.'
-    $('vmsg').hidden = false
+    toast(`„${scores.title(node)}“ wurde nicht gelöscht${isNetworkError(e) ? ': keine Verbindung' : ''}.`)
   } finally {
     $('vdel').disabled = false
   }
 }
-$('again').onclick = () => openNode(random.again())
+$('again').onclick = () => {
+  const node = random.again()
+  if (node) openNode(node)
+}
 const showLoop = () => $('loop').setAttribute('aria-pressed', String(store.get('mv-loop') === '1'))
 $('loop').onclick = () => {
   store.set('mv-loop', store.get('mv-loop') === '1' ? '0' : '1')

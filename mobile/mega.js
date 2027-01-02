@@ -633,6 +633,9 @@ export function streamUrl(node) {
   return `./stream/${encodeURIComponent(node.nodeId)}/${encodeURIComponent(node.name)}`
 }
 
+// True when the download behind the streamed video broke, so a player error is not about its format.
+export const streamFailed = () => !!active?.failed
+
 // Answers the service worker's range requests with the decrypted bytes from MEGA.
 export async function answerRange(data, port) {
   const node = streamed.get(data.id)
@@ -652,6 +655,7 @@ export async function answerRange(data, port) {
       if (active === s) schedulePrefetch(s, firstBlock)
       return port.postMessage({ ...r, size: node.size, type: mimeType(node.name), bytes }, [bytes.buffer])
     } catch (e) {
+      if (e?.name !== 'AbortError') s.failed = true
       return port.postMessage({ error: String(e?.message || e) })
     } finally {
       s.probes.delete(ctrl)
@@ -714,6 +718,7 @@ export async function answerRange(data, port) {
     if (active === s && !isTailRead) schedulePrefetch(s, lastBlock + 1)
     port.postMessage({ start: r.start, end, fullEnd: fullReq?.end ?? end, size: node.size, type: mimeType(node.name), bytes }, [bytes.buffer])
   } catch (e) {
+    if (e?.name !== 'AbortError') s.failed = true
     port.postMessage({ error: String(e?.message || e) })
   } finally {
     if (needNetwork) releaseDemand(s)
