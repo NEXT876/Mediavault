@@ -217,8 +217,8 @@ class MediaCard(QFrame):
         preview_key: Media path of the preview shown, None for the placeholder.
 
     Signals:
-        clicked(MediaItem, KeyboardModifiers): Released without dragging.
-        double_clicked(MediaItem): Double-clicked with the left button.
+        clicked(MediaItem, KeyboardModifiers): Released without dragging. A click
+            on the check badge counts as one with Ctrl.
         drag_pressed(MediaItem, QPoint): Left button pressed (global position);
             sent before any selection change.
         drag_moved(QPoint): Pointer moved past the drag threshold.
@@ -226,7 +226,6 @@ class MediaCard(QFrame):
     """
 
     clicked = pyqtSignal(object, object)
-    double_clicked = pyqtSignal(object)
     drag_pressed = pyqtSignal(object, object)
     drag_moved = pyqtSignal(object)
     drag_finished = pyqtSignal()
@@ -238,7 +237,6 @@ class MediaCard(QFrame):
         self._selected = False
         self._press_global = None
         self._dragging = False
-        self._suppress_release = False
 
         self.setObjectName("MediaCard")
         self.setFixedSize(CARD_WIDTH, CARD_HEIGHT)
@@ -291,8 +289,9 @@ class MediaCard(QFrame):
 
         layout.addStretch()
 
-        self.selection_badge = QLabel("✓", self)
+        self.selection_badge = QLabel(self)
         self.selection_badge.setObjectName("SelectionBadge")
+        self.selection_badge.setProperty("selected", "false")
         self.selection_badge.setFixedSize(22, 22)
         self.selection_badge.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.selection_badge.setAttribute(
@@ -341,13 +340,16 @@ class MediaCard(QFrame):
             self.img_lbl.setText("Kein Vorschaubild")
 
     def set_selected(self, selected: bool) -> None:
-        """Highlight the card and show the check badge when it is selected."""
+        """Highlight the card and tick the check badge when it is selected."""
         selected = bool(selected)
         if self._selected == selected:
             return
         self._selected = selected
         self.setProperty("selected", "true" if selected else "false")
-        self.selection_badge.setVisible(selected)
+        self.selection_badge.setText("✓" if selected else "")
+        self.selection_badge.setProperty("selected", "true" if selected else "false")
+        repolish(self.selection_badge)
+        self.selection_badge.setVisible(selected or self.underMouse())
         repolish(self)
         self._update_glow()
 
@@ -376,12 +378,14 @@ class MediaCard(QFrame):
         effect.setColor(QColor(color))
 
     def enterEvent(self, event: QEvent) -> None:
-        """Start the hover glow."""
+        """Start the hover glow and offer the check badge."""
+        self.selection_badge.show()
         self._update_glow(hovered=True)
         super().enterEvent(event)
 
     def leaveEvent(self, event: QEvent) -> None:
-        """End the hover glow unless the card is selected."""
+        """End the hover glow and hide the badge unless the card is selected."""
+        self.selection_badge.setVisible(self._selected)
         self._update_glow(hovered=False)
         super().leaveEvent(event)
 
@@ -397,7 +401,6 @@ class MediaCard(QFrame):
             self.setFocus()
             self._press_global = event.globalPosition().toPoint()
             self._dragging = False
-            self._suppress_release = False
             self.drag_pressed.emit(self.entry, self._press_global)
             event.accept()
             return
@@ -419,41 +422,24 @@ class MediaCard(QFrame):
         super().mouseMoveEvent(event)
 
     def mouseReleaseEvent(self, event: QMouseEvent) -> None:
-        """Emit a click, or finish the rubber-band selection after a drag.
-
-        The release that follows a double click is swallowed, so it does not toggle
-        the selection again.
-        """
+        """Emit a click, or finish the rubber-band selection after a drag."""
         if event.button() == Qt.MouseButton.LeftButton:
-            # No press seen (it was swallowed, e.g. by the click that closed the
-            # detail dialog) or the release after a double click: no click.
-            if self._suppress_release or self._press_global is None:
-                self._suppress_release = False
-                self._reset_press()
-                event.accept()
-                return
-
-            if self._dragging:
+            event.accept()
+            pressed, dragging = self._press_global is not None, self._dragging
+            # Before the signals: a click opens a dialog and returns when it closes.
+            self._reset_press()
+            if dragging:
                 self.drag_moved.emit(event.globalPosition().toPoint())
                 self.drag_finished.emit()
-            else:
-                self.clicked.emit(self.entry, event.modifiers())
-
-            self._reset_press()
-            event.accept()
+            elif pressed:  # else swallowed, e.g. by the click that closed a dialog
+                modifiers = event.modifiers()
+                # A bit larger than the badge, so a near miss does not open.
+                corner = self.selection_badge.geometry().adjusted(-12, -12, 8, 8)
+                if corner.contains(event.position().toPoint()):
+                    modifiers |= Qt.KeyboardModifier.ControlModifier
+                self.clicked.emit(self.entry, modifiers)
             return
         super().mouseReleaseEvent(event)
-
-    def mouseDoubleClickEvent(self, event: QMouseEvent) -> None:
-        """Request the detail view and swallow the following release event."""
-        if event.button() == Qt.MouseButton.LeftButton:
-            self._suppress_release = True
-            self._dragging = False
-            self._press_global = None
-            self.double_clicked.emit(self.entry)
-            event.accept()
-            return
-        super().mouseDoubleClickEvent(event)
 
     def _reset_press(self) -> None:
         """Forget the press position and drag state."""

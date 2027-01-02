@@ -4,6 +4,7 @@ import os
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
+import pytest  # noqa: E402
 from PyQt6.QtCore import QEvent, QPointF, Qt, QTimer  # noqa: E402
 from PyQt6.QtGui import QMouseEvent  # noqa: E402
 from PyQt6.QtWidgets import QApplication, QDialog, QPushButton, QWidget  # noqa: E402
@@ -11,6 +12,15 @@ from PyQt6.QtWidgets import QApplication, QDialog, QPushButton, QWidget  # noqa:
 from mediavault.gui.dialogs import exec_closable  # noqa: E402
 
 app = QApplication.instance() or QApplication([])
+
+
+@pytest.fixture(autouse=True)
+def no_double_click():
+    """Let a test click at once, without the wait for a second press."""
+    before = app.doubleClickInterval()
+    app.setDoubleClickInterval(0)
+    yield
+    app.setDoubleClickInterval(before)
 
 
 def _press(widget):
@@ -60,3 +70,22 @@ def test_clicks_in_the_dialog_and_its_own_popups_keep_it_open():
     QTimer.singleShot(50, clicks)
 
     assert exec_closable(dialog) == QDialog.DialogCode.Accepted
+
+
+def test_the_second_press_of_a_double_click_is_dropped():
+    app.setDoubleClickInterval(1000)
+    parent, card = _window()
+    dialog = QDialog(parent)
+    inner = QPushButton("rate", dialog)
+    rated = []
+    inner.pressed.connect(lambda: rated.append(True))
+
+    def clicks():
+        _press(card)
+        _press(inner)
+        QTimer.singleShot(50, dialog.accept)
+
+    QTimer.singleShot(50, clicks)
+
+    assert exec_closable(dialog) == QDialog.DialogCode.Accepted
+    assert rated == []

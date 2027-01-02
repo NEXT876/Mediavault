@@ -13,6 +13,7 @@ from mediavault.gui.card_grid import CardGrid  # noqa: E402
 from mediavault.gui.widgets import CARD_HEIGHT  # noqa: E402
 from mediavault.models import MediaItem  # noqa: E402
 
+CTRL = Qt.KeyboardModifier.ControlModifier
 NONE = Qt.KeyboardModifier.NoModifier
 SHIFT = Qt.KeyboardModifier.ShiftModifier
 
@@ -32,25 +33,30 @@ def grid(app):
     grid.wait_for_previews(2000)
 
 
-def test_click_toggles_and_shift_click_selects_a_range(grid):
+def test_ctrl_click_toggles_and_shift_click_selects_a_range(grid):
     grid, entries = grid
-    grid._on_card_clicked(entries[1], NONE)
+    grid._on_card_clicked(entries[1], CTRL)
     grid._on_card_clicked(entries[3], SHIFT)
     assert grid.selected == set(entries[1:4])
 
-    grid._on_card_clicked(entries[2], NONE)
+    grid._on_card_clicked(entries[2], CTRL)
     assert grid.selected == {entries[1], entries[3]}
 
 
-def test_double_click_restores_selection_and_requests_open(grid):
+def test_a_click_opens_and_the_check_badge_selects(grid):
+    from PyQt6.QtTest import QTest
+
     grid, entries = grid
     opened = []
     grid.open_requested.connect(opened.append)
-    grid._on_card_clicked(entries[0], NONE)
-    grid._on_card_double_clicked(entries[0])
+    card, left = grid.cards[0], Qt.MouseButton.LeftButton
 
-    assert grid.selected == set()
-    assert opened == [entries[0]]
+    QTest.mouseClick(card, left, pos=card.rect().center())
+    assert (opened, grid.selected) == ([entries[0]], set())
+
+    QTest.mouseClick(card, left, pos=card.selection_badge.geometry().center())
+    assert (opened, grid.selected) == ([entries[0]], {entries[0]})
+    assert card.selection_badge.text() == "✓"
 
 
 def test_new_entries_keep_only_the_visible_part_of_the_selection(grid):
@@ -251,7 +257,7 @@ def test_rebuild_reuses_cards_and_shows_changed_values(grid):
     assert cards[0].group_lbl.toolTip() == "g"
     changes = []
     grid.selection_changed.connect(lambda: changes.append(1))
-    cards[0].clicked.emit(entries[0], NONE)
+    cards[0].clicked.emit(entries[0], CTRL)
     assert changes == [1]  # still connected once
     assert grid.selected == {entries[0]}
 

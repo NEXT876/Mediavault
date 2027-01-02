@@ -358,6 +358,11 @@ QLabel#SelectionBadge {
     border-radius: 11px;
     font-weight: 600;
 }
+/* Not ticked yet, shown on hover: readable on any picture. */
+QLabel#SelectionBadge[selected="false"] {
+    background-color: rgba(0, 0, 0, 140);
+    border: 2px solid #ffffff;
+}
 QLabel#ScoreBadge {
     border-radius: 9px;
     padding: 2px 8px;

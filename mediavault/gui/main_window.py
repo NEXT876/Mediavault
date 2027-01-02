@@ -398,11 +398,12 @@ class MainWindow(QMainWindow):
         self.lbl_sel_count = QLabel()
         self.lbl_sel_count.setObjectName("SelectionCount")
         self.lbl_hint = QLabel(
-            "Klick = auswählen · Doppelklick = öffnen · F1 = Tastenkürzel"
+            "Klick = öffnen · Strg+Klick = auswählen · F1 = Tastenkürzel"
         )
         self.lbl_hint.setObjectName("HintLabel")
         self.lbl_hint.setToolTip(
-            "Klick wählt aus oder ab · Umschalt+Klick wählt einen Bereich · "
+            "Strg+Klick oder ein Klick auf das Häkchen wählt aus oder ab · "
+            "Umschalt+Klick wählt einen Bereich · "
             "Ziehen markiert mehrere Kacheln"
         )
         self.lbl_hint.setSizePolicy(

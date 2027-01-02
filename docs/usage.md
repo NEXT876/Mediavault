@@ -4,7 +4,8 @@
 
 | Shortcut | Action |
 | --- | --- |
-| Click | Select or deselect a tile |
+| Click | Open the detail view |
+| Ctrl+Click, or click the check mark in the corner | Select or deselect a tile |
 | Shift+Click | Select a range from the last clicked tile |
 | Drag | Rubber-band selection across tiles |
 | Ctrl+A | Select all visible tiles |
@@ -19,7 +20,6 @@
 | Ctrl+R / Ctrl+G | Random pick from the tiles shown now (with search and group) / the whole library |
 | Ctrl+Shift+R / Ctrl+Shift+G | The same as a **Smart** pick |
 | F1 | Show all shortcuts |
-| Double-click | Open the detail view |
 | Ctrl+Enter | Spin the prize wheel |
 
 Ctrl+A, Ctrl+R, Esc, Delete and the tile keys only work on the library grid page.

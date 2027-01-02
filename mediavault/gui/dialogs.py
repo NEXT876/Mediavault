@@ -22,7 +22,16 @@ from functools import partial
 from html import escape
 from typing import Any
 
-from PyQt6.QtCore import QEvent, QEventLoop, QObject, QSettings, QSize, Qt, QTimer
+from PyQt6.QtCore import (
+    QElapsedTimer,
+    QEvent,
+    QEventLoop,
+    QObject,
+    QSettings,
+    QSize,
+    Qt,
+    QTimer,
+)
 from PyQt6.QtGui import (
     QIcon,
     QImageReader,
@@ -84,14 +93,24 @@ class _OutsideClickCloser(QObject):
     def __init__(self, dialog: QDialog) -> None:
         super().__init__(dialog)
         self._dialog = dialog
+        self._opened = QElapsedTimer()
+        self._opened.start()
 
     def eventFilter(self, obj: QObject, event: QEvent) -> bool:
-        """Close on a press inside the parent window, not in the dialog's own popups."""
+        """Close on a press inside the parent window, not in the dialog's own popups.
+
+        One click opens the dialog, so the second press of a double click is
+        dropped: it would close the dialog again or hit a button in it.
+        """
         if event.type() in (
             QEvent.Type.MouseButtonPress,
             QEvent.Type.MouseButtonDblClick,
         ) and isinstance(obj, QWidget):
-            if obj.window() is self._dialog.parentWidget().window():
+            outside = obj.window() is self._dialog.parentWidget().window()
+            if outside or obj.window() is self._dialog:
+                if self._opened.elapsed() < QApplication.doubleClickInterval():
+                    return True
+            if outside:
                 self._dialog.reject()
                 return True
         return False

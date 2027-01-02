@@ -2,8 +2,8 @@
 
 :class:`CardGrid` is the central view of the images and videos pages. It
 shows one :class:`MediaCard` per entry in a responsive grid (the column count
-follows the viewport width), owns the multi-selection (click toggles,
-Shift+click selects a range, dragging draws a rubber band via
+follows the viewport width), owns the multi-selection (Ctrl+click or the
+check badge toggles, Shift+click selects a range, dragging draws a rubber band via
 :class:`RubberBandSelector`) and loads previews in a background
 :class:`Worker` so scrolling never waits for disk or video decoding.
 """
@@ -103,7 +103,7 @@ class CardGrid(QScrollArea):
 
     Signals:
         selection_changed: The selection changed (action bar updates).
-        open_requested(MediaItem): A card was double-clicked.
+        open_requested(MediaItem): A card was clicked, or Enter pressed on it.
         loading_changed(bool): Preview loading started or finished.
 
     Attributes:
@@ -151,7 +151,7 @@ class CardGrid(QScrollArea):
         self._anchor: MediaItem | None = None
         # Card the keyboard acts on; None until an arrow key is used.
         self._current: MediaItem | None = None
-        # Selection before the last press, so a double click or Esc can undo it.
+        # Selection before the last press, so Esc can undo a drag.
         self._press_snapshot: set[MediaItem] = set()
         self._rubber = RubberBandSelector(self, lambda: self.cards, self.set_selection)
 
@@ -220,7 +220,6 @@ class CardGrid(QScrollArea):
         """Create one card, wired to the selection."""
         card = MediaCard(entry, None)
         card.clicked.connect(self._on_card_clicked)
-        card.double_clicked.connect(self._on_card_double_clicked)
         card.drag_pressed.connect(self._on_drag_pressed)
         card.drag_moved.connect(self._rubber.move)
         card.drag_finished.connect(self.cancel_drag)
@@ -305,7 +304,7 @@ class CardGrid(QScrollArea):
             if entry is None:
                 super().keyPressEvent(event)
             elif key == Qt.Key.Key_Space:
-                self._on_card_clicked(entry, modifiers)
+                self._on_card_clicked(entry, Qt.KeyboardModifier.ControlModifier)
             else:
                 self.open_requested.emit(entry)
             return
@@ -385,31 +384,22 @@ class CardGrid(QScrollArea):
     def _on_card_clicked(
         self, entry: MediaItem, modifiers: Qt.KeyboardModifier
     ) -> None:
-        """Toggle a card, or select a range from the last clicked card with Shift.
-
-        Remembers the selection before the click, so a following double click can
-        fully undo the toggle caused by its first click.
-        """
+        """Ask to open a card; Ctrl toggles it, Shift selects from the last one."""
         # The press started a rubber band; a click without dragging ends it, so
         # Escape clears the selection instead of undoing this click.
         self.cancel_drag()
-        # Snapshot before changing anything: a following double click can then
-        # fully undo the toggle caused by the first click.
-        self._press_snapshot = set(self.selected)
         entries = self.entries
-        shift = modifiers & Qt.KeyboardModifier.ShiftModifier
-        if shift and self._anchor in entries and entry in entries:
+        if modifiers & Qt.KeyboardModifier.ShiftModifier and self._anchor in entries:
             lo, hi = sorted((entries.index(self._anchor), entries.index(entry)))
             self.set_selection(self.selected | set(entries[lo : hi + 1]))
             return
-        self.set_selection(self.selected ^ {entry})
         self._anchor = entry
-
-    def _on_card_double_clicked(self, entry: MediaItem) -> None:
-        """Undo the first click's toggle and ask to open the entry."""
-        self.cancel_drag()
-        self.set_selection(self._press_snapshot)
-        self.open_requested.emit(entry)
+        if modifiers & (
+            Qt.KeyboardModifier.ControlModifier | Qt.KeyboardModifier.ShiftModifier
+        ):
+            self.set_selection(self.selected ^ {entry})
+        else:
+            self.open_requested.emit(entry)
 
     def _on_drag_pressed(self, _entry: MediaItem, global_pos: QPoint) -> None:
         """Remember the selection and start a rubber-band drag on top of it."""
