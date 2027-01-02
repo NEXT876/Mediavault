@@ -14,11 +14,12 @@ const store = {
   get: () => { try { return localStorage.getItem(KEY) } catch { return null } },
   set: v => { try { localStorage.setItem(KEY, v) } catch {} },
 }
-const hubRadius = R => Math.max(26, R * 0.15)
+const hubRadius = R => Math.max(32, R * 0.17)
+const rim = R => R < 130 ? 10 : 18 // distance of the labels from the edge; small wheels need the room
 // label size: smaller for many slices, scaled by the radius
 function fontSize(count, R) {
-  const base = [[6, 18], [10, 16], [16, 14], [24, 12], [36, 10.5]].find(([limit]) => count <= limit)?.[1] ?? 9
-  return Math.max(8, Math.round(base * Math.min(1.5, Math.max(0.86, R / 300))))
+  const base = [[6, 18], [10, 16], [16, 14], [24, 12]].find(([limit]) => count <= limit)?.[1] ?? 12
+  return Math.max(12, Math.round(base * Math.min(1.5, Math.max(0.86, R / 300))))
 }
 function elide(c, text, max) {
   if (c.measureText(text).width <= max) return text
@@ -31,10 +32,10 @@ function elide(c, text, max) {
   return text.slice(0, lo).trimEnd() + '…'
 }
 
-// getExport: () => the library export (or null); toast: text => void. Returns { refresh } (export or theme changed).
-export function initWheel({ getExport, toast }) {
+// getExport: () => the library export (or null); toast: text => void; drawFrom: group => void, a random pick from it. Returns { refresh } (export or theme changed).
+export function initWheel({ getExport, toast, drawFrom }) {
   const cv = $('wcanvas'), box = $('wbox'), text = $('wtext'), ctx = cv.getContext('2d')
-  let entries = [], angle = 0, winning = null, spinning = false, loaded = null, debounce, pal, lay
+  let entries = [], angle = 0, winning = null, spinning = false, loaded = null, cleared = null, debounce, pal, lay
   const lists = () => getExport()?.wheel ?? {}
 
   function palette() {
@@ -83,14 +84,15 @@ export function initWheel({ getExport, toast }) {
     // radial labels ending at the rim; see labelFlipped for which half is turned
     c.font = `600 ${fontSize(n, R)}px ${pal.family}`
     const key = `${R}|${c.font}|${entries.join('\n')}`
-    if (lay?.key !== key) lay = { key, labels: entries.map(e => elide(c, e, Math.max(20, R - 18 - hubRadius(R) - 16))) }
-    for (let i = 0; i < n; i++) {
+    if (lay?.key !== key) lay = { key, labels: entries.map(e => elide(c, e, Math.max(20, R - rim(R) - hubRadius(R) - 8))) }
+    // too many slices for readable text: the result card names the winner
+    for (let i = 0; i < n && 2 * Math.PI * R / n >= 12; i++) {
       const mid = (i + 0.5) * 360 / n, left = labelFlipped(Math.round((((mid + angle) % 360) + 360) % 360 * 1e6) / 1e6) // the angle on screen decides, not the one on the wheel
       c.save()
       c.rotate((left ? mid + 90 : mid - 90) * RAD)
       c.fillStyle = contrastColor(colorOf(i))
       c.textAlign = left ? 'left' : 'right'
-      c.fillText(lay.labels[i], left ? -(R - 18) : R - 18, 0)
+      c.fillText(lay.labels[i], left ? -(R - rim(R)) : R - rim(R), 0)
       c.restore()
     }
     c.restore()
@@ -102,8 +104,8 @@ export function initWheel({ getExport, toast }) {
     c.beginPath(); c.arc(cx, cy, hub, 0, 2 * Math.PI); c.fill(); c.stroke()
     c.strokeStyle = pal.primary; c.lineWidth = 2
     c.beginPath(); c.arc(cx, cy, hub + 5, 0, 2 * Math.PI); c.stroke()
-    c.fillStyle = pal.muted; c.font = `700 ${Math.max(10, Math.floor(hub * 0.32))}px ${pal.family}`
-    c.fillText('SPIN', cx, cy)
+    c.fillStyle = pal.muted; c.font = `700 ${Math.max(12, Math.floor(hub * 0.32))}px ${pal.family}`
+    c.fillText('DREHEN', cx, cy)
     const half = Math.max(9, R * 0.045) // pointer
     c.beginPath(); c.moveTo(cx, cy - R + 10); c.lineTo(cx - half, cy - R - 18); c.lineTo(cx + half, cy - R - 18); c.closePath()
     c.fillStyle = pal.text; c.strokeStyle = pal.surface; c.lineWidth = 1.6; c.lineJoin = 'round'
@@ -124,7 +126,11 @@ export function initWheel({ getExport, toast }) {
   function lock() {
     const exp = getExport()
     $('wtext').readOnly = spinning
-    $('wclear').disabled = spinning
+    $('wclear').disabled = spinning || (!entries.length && cleared === null)
+    $('wclear').textContent = cleared === null ? 'Leeren' : 'Rückgängig'
+    const group = !spinning && winning !== null && exp?.groups?.includes(entries[winning]) ? entries[winning] : null
+    $('wdraw').hidden = group === null
+    $('wdraw').textContent = `🎲 Zufall aus ${group}`
     $('wlist').disabled = $('wload').disabled = spinning || !Object.keys(lists()).length
     $('wall').disabled = $('wpick').disabled = spinning || !exp
     $('whint').hidden = !!exp
@@ -147,6 +153,7 @@ export function initWheel({ getExport, toast }) {
     const known = [DEMO, loaded, exp?.groups, ...Object.values(lists())]
     if (cur.length && !known.some(k => k && same(k, cur)) && !confirm(`Die aktuellen ${cur.length} Einträge gehen beim Ersetzen verloren. Ersetzen?`)) return
     loaded = list
+    cleared = null
     text.value = list.join('\n')
     apply()
   }
@@ -156,7 +163,7 @@ export function initWheel({ getExport, toast }) {
     if (spinning || !entries.length) return
     const n = entries.length, index = Math.floor(rand() * n)
     const from = angle, to = targetAngle(from, index, n, 4.2 + rand() * 2.6)
-    const ms = 3900 + rand() * 1400 // the reduced-motion duration is a flat 600 ms, set below
+    const ms = 3900 + rand() * 1400
     const quick = matchMedia('(prefers-reduced-motion: reduce)').matches
     spinning = true; winning = null
     $('wwinner').textContent = '…'
@@ -164,24 +171,30 @@ export function initWheel({ getExport, toast }) {
     let t0
     const tick = now => {
       t0 ??= now
-      const t = Math.min(1, (now - t0) / (quick ? 600 : ms))
+      const t = quick ? 1 : Math.min(1, (now - t0) / ms) // reduced motion: no turning, the result fades in
       angle = from + (to - from) * (1 - (1 - t) ** 4) // OutQuart
       if (t < 1) { draw(); return requestAnimationFrame(tick) }
       angle = ((to % 360) + 360) % 360 // identical look, small number
       spinning = false; winning = index
       cv.dataset.angle = angle // test hook: the smoke test reads the final angle to find the slice under the pointer
       $('wwinner').textContent = entries[index]
-      $('wwinner').animate({ opacity: [0, 1] }, { duration: quick ? 0 : 420, easing: 'ease-out' })
+      $('wwinner').animate({ opacity: [0, 1] }, { duration: 420, easing: 'ease-out' })
+      if (quick) cv.animate({ opacity: [0.3, 1] }, { duration: 420, easing: 'ease-out' })
       lock(); draw()
     }
     requestAnimationFrame(tick)
   }
 
   text.value = parseEntries(store.get() ?? '').length ? store.get() : DEMO.join('\n')
-  text.oninput = () => { clearTimeout(debounce); debounce = setTimeout(apply, 120) }
+  text.oninput = () => { cleared = null; clearTimeout(debounce); debounce = setTimeout(apply, 120) }
   cv.onclick = $('wspin').onclick = spin
   cv.onkeydown = e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); spin() } }
-  $('wclear').onclick = () => { text.value = ''; apply() }
+  $('wclear').onclick = () => {
+    if (cleared === null) { cleared = text.value; text.value = '' }
+    else { text.value = cleared; cleared = null }
+    apply()
+  }
+  $('wdraw').onclick = () => drawFrom(entries[winning])
   $('wload').onclick = () => { const l = lists()[$('wlist').value]; if (l) replace(l) }
   $('wall').onclick = () => {
     const groups = getExport()?.groups ?? []
@@ -190,7 +203,7 @@ export function initWheel({ getExport, toast }) {
   }
   $('wpick').onclick = async () => {
     const r = await chooseGroups({
-      title: 'Gruppen aufs Rad', groups: getExport()?.groups ?? [], types: false,
+      title: 'Gruppen aufs Rad', groups: getExport()?.groups ?? [], chosen: entries, types: false,
       actions: [{ id: 'ok', label: 'Aufs Rad', primary: true }],
     })
     if (r) replace(r.groups)

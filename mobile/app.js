@@ -242,7 +242,13 @@ function toast(text) {
   toastTimer = setTimeout(() => { $('toast').hidden = true }, 3500)
 }
 
-const wheel = initWheel({ getExport: () => state.lib?.export, toast })
+const wheel = initWheel({ getExport: () => state.lib?.export, toast, drawFrom: group => drawRandom({ kinds: ['image', 'video'], groups: [group], smart: true }) })
+
+function drawRandom(spec) {
+  const node = random.begin(state.folder, spec)
+  if (node) openNode(node)
+  else toast('Keine passenden Einträge.')
+}
 
 const needsPc = mode => /smart|groups/.test(mode)
 const noPcReason = () => state.lib === undefined ? 'Die Daten vom PC werden noch geladen.' : 'Smart und Gruppen gibt es nur mit den Daten vom PC.'
@@ -264,9 +270,7 @@ async function startRandom(mode) {
     store.set('mv-groups', JSON.stringify({ groups: r.groups, types: r.types }))
     spec = { kinds: r.types, groups: r.groups, smart: r.action === 'smart' }
   }
-  const node = random.begin(state.folder, spec)
-  if (node) openNode(node)
-  else toast('Keine passenden Einträge.')
+  drawRandom(spec)
 }
 
 // Everything that says whether the PC's data is there: hint above the grid, random buttons, "Mehr"
