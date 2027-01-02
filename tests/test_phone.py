@@ -484,3 +484,49 @@ def test_corrupt_database_leaves_the_phone_changes_alone(tmp_path):
     assert phone.sync(db, location, "dark", {}) == 0
     changes = os.path.join(location.folder, phone.DATA_DIR, phone.CHANGES_DIR)
     assert os.listdir(changes) == ["1.json"]
+
+
+def test_unchanged_export_is_not_rewritten(tmp_path, monkeypatch):
+    """A new timestamp alone would show up as a change in every cloud sync."""
+    db, loc = make_library(tmp_path)
+    monkeypatch.setattr(phone.time, "time", lambda: 1.5)
+    phone.write_export(db, loc, "dark", {}, [])
+    monkeypatch.setattr(phone.time, "time", lambda: 2.123456)
+
+    phone.write_export(db, loc, "dark", {}, [])
+    assert read_export(loc)["generated"] == 1.5
+
+    phone.write_export(db, loc, "neon", {}, [])
+    assert read_export(loc)["generated"] == 2.123456
+
+
+def test_every_changed_export_gets_a_new_size(tmp_path, monkeypatch):
+    """The cloud sync compares sizes only, so equal sizes would hide a rating."""
+    item = MediaItem("A", image_path=str(tmp_path / "lib" / "ä.jpg"), score=50)
+    db, loc = make_library(tmp_path, item)
+    monkeypatch.setattr(phone.time, "time", lambda: 1.5)
+    path = os.path.join(loc.folder, phone.DATA_DIR, phone.EXPORT_NAME)
+    sizes = []
+    for score in (50, 55, 60, 55, 50):
+        item.score = score
+        phone.write_export(db, loc, "dark", {}, [])
+        assert read_export(loc)["items"]["ä.jpg"]["score"] == score
+        sizes.append(os.path.getsize(path))
+    assert len(set(sizes)) == len(sizes)
+
+
+def test_export_without_padding_is_rewritten(tmp_path):
+    """Files of older versions may never have reached the phone."""
+    db, loc = make_library(tmp_path)
+    phone.write_export(db, loc, "dark", {}, [])
+    path = os.path.join(loc.folder, phone.DATA_DIR, phone.EXPORT_NAME)
+    old = read_export(loc)
+    old.pop("pad", None)
+    with open(path, "w", encoding="utf-8") as f:
+        json.dump(old, f, indent=2)
+    size = os.path.getsize(path)
+
+    phone.write_export(db, loc, "dark", {}, [])
+
+    assert "pad" in read_export(loc)
+    assert os.path.getsize(path) != size

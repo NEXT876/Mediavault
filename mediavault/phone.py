@@ -30,6 +30,7 @@ EXPORT_NAME = "phone.json"
 CHANGES_DIR = "changes"
 THUMBS_DIR = "thumbs"
 MAX_APPLIED = 500
+PAD_CYCLE = 1024
 PENDING_SUFFIX = ".phone-pending"
 RATE_DELTA = {1: -10, 2: -5, 3: 0, 4: 5, 5: 10}
 # Change files that were applied but whose export failed, by database path; also
@@ -213,6 +214,10 @@ def write_export(
 ) -> None:
     """Write ``_MediaVault/phone.json`` for the phone viewer.
 
+    Keeps the existing file when only the timestamp would change; otherwise
+    every cloud sync would find a changed file again. A real change always gets
+    a new file size (``pad``), because the cloud sync compares sizes only.
+
     Args:
         db: Database to export; entries outside the library folder are left out.
         location: Library folder to write into.
@@ -244,18 +249,30 @@ def write_export(
                 items[rel]["thumb"] = thumb_name(rel)
     data_dir = os.path.join(location.folder, DATA_DIR)
     os.makedirs(data_dir, exist_ok=True)
-    write_json_atomic(
-        os.path.join(data_dir, EXPORT_NAME),
-        {
-            "version": 1,
-            "generated": time.time(),
-            "theme": theme,
-            "groups": db.get_all_groups(),
-            "wheel": dict(wheel),
-            "applied": applied[-MAX_APPLIED:],
-            "items": items,
-        },
-    )
+    path = os.path.join(data_dir, EXPORT_NAME)
+    data = {
+        "version": 1,
+        "generated": time.time(),
+        "theme": theme,
+        "groups": db.get_all_groups(),
+        "wheel": dict(wheel),
+        "applied": applied[-MAX_APPLIED:],
+        "items": items,
+    }
+    with suppress(OSError, ValueError, KeyError, TypeError):
+        with open(path, encoding="utf-8") as f:
+            old = json.load(f)
+        del old["pad"]  # missing in files of older versions: rewrite those
+        if {**old, "generated": data["generated"]} == data:
+            return
+    data["pad"] = ""
+    with suppress(OSError):
+        # One more than the old size, modulo PAD_CYCLE: no size repeats within
+        # that many writes, however many happen between two cloud syncs.
+        text = json.dumps(data, ensure_ascii=False, indent=2)
+        size = len(text.replace("\n", os.linesep).encode("utf-8", "backslashreplace"))
+        data["pad"] = " " * ((os.path.getsize(path) + 1 - size) % PAD_CYCLE)
+    write_json_atomic(path, data)
 
 
 def _is_safe_change_name(name: object) -> bool:
