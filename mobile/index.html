@@ -44,6 +44,7 @@
   .btn, .fld { min-height:44px; padding:8px 14px; border-radius:8px; border:1px solid var(--border); background:var(--alt); color:var(--text); }
   .fld { width:100%; margin:4px 0; background:var(--inp); }
   select.fld { width:auto; margin:0; }
+  #filter { min-width:0; flex:0 1 122px; margin-left:auto; }
   @media (hover:hover) { .btn:hover { background:var(--hover); } }
   .btn:disabled { background:transparent; color:var(--muted); cursor:default; }
   .btn.pri { background:linear-gradient(var(--pfill), var(--pfill)) padding-box, var(--accent) border-box; border-color:transparent; color:var(--pfilltext); font-weight:600; }
@@ -296,6 +297,7 @@
     <section data-view="library">
       <div class="pagehead">
         <h2><span id="lib-title"></span><span id="lib-count" class="mut"></span></h2>
+        <select id="filter" class="btn fld" aria-label="Anzeige" autocomplete="off"><option value="">Alle</option><option value="out">Aussortiert (Score ≤ 20)</option></select>
         <select id="sort" class="btn fld" aria-label="Sortierung"><option value="date">Neueste</option><option value="name">Name</option></select>
       </div>
       <p id="lib-msg" class="mut" hidden></p>

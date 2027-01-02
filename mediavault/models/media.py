@@ -5,6 +5,9 @@ from dataclasses import asdict, dataclass, field, fields
 from enum import Enum
 from typing import Any
 
+# Highest score that still counts as sorted out; mobile/logic.js has the same value.
+SORTED_OUT_MAX = 20
+
 
 class MediaType(str, Enum):
     """Kind of a media entry; the values are what the JSON file stores.
@@ -60,6 +63,15 @@ class MediaItem:
     group: str = ""
     ai_meta: dict[str, Any] = field(default_factory=dict)
     content_hash: str = ""
+
+    @property
+    def sorted_out(self) -> bool:
+        """True while the score is so low that grid and random picks skip the entry.
+
+        Derived from the score and never stored, so ``group`` keeps its value and
+        the entry comes back as soon as its score rises.
+        """
+        return self.score <= SORTED_OUT_MAX
 
     @property
     def media_path(self) -> str:

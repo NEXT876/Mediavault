@@ -1,5 +1,5 @@
 import { login, restoreSession, logout, getFile, streamUrl, stopStream, answerRange, STREAM_MIN, cachedThumb, makeThumb, exportThumb, trash, upload, epoch, findLibrary, loadExport, cachedExport, saveCachedExport } from './mega.js'
-import { DATA_DIR, mediaKind, showsAsImage, knownContent, collectMedia, listFolders, sortEntries, isNetworkError, scoreTier, relPath, retryPause, reloadOnReturn, createViewerGestures } from './logic.js'
+import { DATA_DIR, mediaKind, showsAsImage, knownContent, collectMedia, listFolders, sortEntries, isNetworkError, scoreTier, sortedOut, relPath, retryPause, reloadOnReturn, createViewerGestures } from './logic.js'
 import * as scores from './scores.js'
 import { showRating, render as renderRating } from './rating.js'
 import * as random from './random.js'
@@ -100,8 +100,9 @@ function applyLibrary(found, data, { cached = false } = {}) {
   // a data folder whose export failed to load (offline) keeps the remembered theme
   if (!found || data) applyTheme(data?.theme)
   scores.activate(state.lib, { cached })
-  // the titles just loaded may change the "name" order
-  if (store.get('mv-sort') === 'name' && gridEntries().some((n, i) => n !== state.entries[i])) renderGrid()
+  // the data just loaded may change the "name" order and which items are sorted out
+  const entries = gridEntries()
+  if (entries.length !== state.entries.length || entries.some((n, i) => n !== state.entries[i])) renderGrid()
   state.tiles.forEach(refreshTile)
   syncViewerRating()
   // tiles drawn before the export arrived show ▶ or the phone's own frame; retry visible ones the PC has a preview for
@@ -323,13 +324,16 @@ function refreshTile(tile) {
 scores.onChange(node => {
   const tile = state.tiles.get(node)
   if (tile) refreshTile(tile)
+  // a rating can move the item into or out of the shown list
+  if (inGrid(node) !== state.entries.includes(node)) renderGrid()
   renderRating()
 })
 
 const gridTab = () => store.get('mv-tab') === 'video' ? 'video' : 'image'
 const gridSort = () => store.get('mv-sort') === 'name' ? 'name' : 'date'
-// images and videos are never mixed in one grid, like the desktop app
-const gridEntries = () => sortEntries(collectMedia(state.folder).filter(n => mediaKind(n.name) === gridTab()), gridSort(), scores.title)
+// images and videos are never mixed in one grid, like the desktop app; sorted-out items only show when chosen
+const inGrid = n => mediaKind(n.name) === gridTab() && sortedOut(scores.item(n)) === ($('filter').value === 'out')
+const gridEntries = () => sortEntries(collectMedia(state.folder).filter(inGrid), gridSort(), scores.title)
 
 function renderGrid() {
   observer.disconnect()
@@ -346,7 +350,7 @@ function renderGrid() {
   $('lib-count').textContent = state.entries.length
   $('sort').value = sort
   $('lib-msg').hidden = state.entries.length > 0
-  $('lib-msg').textContent = `Keine ${tab === 'image' ? 'Bilder' : 'Videos'} in diesem Ordner.`
+  $('lib-msg').textContent = $('filter').value === 'out' ? 'Nichts aussortiert.' : `Keine ${tab === 'image' ? 'Bilder' : 'Videos'} in diesem Ordner.`
   state.tiles = new Map()
   $('grid').replaceChildren(...state.entries.map((node, i) => {
     const tile = document.createElement('button')
@@ -720,6 +724,7 @@ $('sort').onchange = () => {
   store.set('mv-sort', $('sort').value)
   renderGrid()
 }
+$('filter').onchange = renderGrid
 async function doLogout() {
   if (!confirm('Abmelden und alle gespeicherten Dateien auf diesem Gerät löschen?')) return
   // at most 5 s: a stalled upload must not block the logout

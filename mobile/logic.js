@@ -108,6 +108,11 @@ export function applyEvents(items, events) {
 export const liveBatches = (sent, applied, uploaded) =>
   sent.filter(b => !applied.has(b.name) && (b.pending || uploaded.has(b.name)))
 
+// Items with a very low score are hidden and never picked at random (mediavault/models/media.py sorted_out).
+// Derived from the score, so an item comes back as soon as it rises. Files without MediaVault data never count.
+export const SORTED_OUT_MAX = 20
+export const sortedOut = item => !!item && item.score <= SORTED_OUT_MAX
+
 export const scoreTier = score => (score >= 75 ? 'high' : score >= 50 ? 'mid' : score >= 25 ? 'low' : 'bad')
 
 // Weight of mediavault/database.py get_random; `now` and last_watched are unix seconds.
@@ -122,9 +127,9 @@ export function smartWeight(item, now) {
   return Math.max(1, w)
 }
 
-// Nodes of one of `kinds` ('image'|'video') whose current group (itemOf(node)?.group) is in `groups` (null = any group).
+// Nodes of one of `kinds` ('image'|'video'), without sorted-out ones, whose current group (itemOf(node)?.group) is in `groups` (null = any group).
 export function randomPool(nodes, { kinds, groups }, itemOf) {
-  return nodes.filter(n => kinds.includes(mediaKind(n.name)) && (!groups || groups.includes(itemOf(n)?.group)))
+  return nodes.filter(n => kinds.includes(mediaKind(n.name)) && !sortedOut(itemOf(n)) && (!groups || groups.includes(itemOf(n)?.group)))
 }
 
 // One element of pool (null if empty); `recent` is skipped unless it would empty the pool; weightOf null = uniform.

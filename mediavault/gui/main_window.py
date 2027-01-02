@@ -67,7 +67,7 @@ from mediavault.gui.thumbnails import cache_path, thumbnail_file
 from mediavault.gui.widgets import button
 from mediavault.gui.worker import Worker, has_active_workers, run_with_progress
 from mediavault.importer import find_duplicate, import_paths
-from mediavault.library import ALL_GROUPS, SORT_MODES
+from mediavault.library import ALL_GROUPS, SORT_MODES, SORTED_OUT
 from mediavault.models import ImportResult, LibraryRoot, MediaItem, MediaType
 from mediavault.plugins import discover_plugins, migrate_settings
 from mediavault.transfer import copy_into_folder
@@ -426,7 +426,7 @@ class MainWindow(QMainWindow):
         change, so it accepts and ignores signal arguments.
         """
         current_filter = self.combo_group.currentText()
-        groups = [ALL_GROUPS, *self.db.get_all_groups()]
+        groups = [ALL_GROUPS, *self.db.get_all_groups(), SORTED_OUT]
         self.combo_group.blockSignals(True)
         self.combo_group.clear()
         self.combo_group.addItems(groups)
@@ -1249,7 +1249,7 @@ class MainWindow(QMainWindow):
             db=db,
             paths=paths,
             type_str=media_type,
-            group="" if group == ALL_GROUPS else group,
+            group="" if group in (ALL_GROUPS, SORTED_OUT) else group,
             mode=self.config.mode,
             root=location.volume,
             transfer=partial(_copy_into_library, folder=location.folder),
@@ -1479,9 +1479,10 @@ class MainWindow(QMainWindow):
         the user when none of them worked.
 
         Args:
-            pool: Candidate entries.
+            pool: Candidate entries; sorted-out ones are skipped.
             smart: True for the weighted pick (:meth:`MediaDatabase.get_random`).
         """
+        pool = [entry for entry in pool if not entry.sorted_out]
         root = self._locate().volume
         for _attempt in range(5):
             chosen = self.db.get_random(pool, smart, self.recent_picks)

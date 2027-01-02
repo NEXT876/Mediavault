@@ -38,6 +38,9 @@ and from MediaVault at its next scan).
   `_MediaVault/thumbs/`, so the phone shows them without downloading the
   videos. A video MediaVault does not know yet shows ▶ until it was opened
   once or MediaVault started again.
+- Items with a score of 20 or less are sorted out, as on the PC: the grid hides
+  them and no random pick draws them. Choose "Aussortiert" next to the sort
+  order to see them; from a score of 21 on they are back in their group.
 - GIFs count as videos, on the PC and on the phone.
 - "Löschen" in MediaVault asks whether to delete the files too: they go to the
   system trash (in a MEGA folder also to MEGA's rubbish bin, so they vanish

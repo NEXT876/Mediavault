@@ -1,4 +1,4 @@
-from mediavault.library import ALL_GROUPS, visible_entries
+from mediavault.library import ALL_GROUPS, SORTED_OUT, visible_entries
 from mediavault.models import MediaItem
 
 
@@ -99,3 +99,16 @@ def test_input_order_is_not_mutated():
     entries = _entries()
     visible_entries(entries, "", "", "score_desc")
     assert _titles(entries) == ["Beta", "alpha", "Gamma"]
+
+
+def test_low_scores_only_show_under_sorted_out():
+    low = MediaItem("Low", score=20, group="G1")
+    entries = [low, MediaItem("Ok", score=21, group="G1")]
+
+    for group, query in ((ALL_GROUPS, ""), ("G1", ""), ("", "g1")):
+        assert _titles(visible_entries(entries, group, query, "title")) == ["Ok"]
+    assert _titles(visible_entries(entries, SORTED_OUT, "", "title")) == ["Low"]
+
+    low.score = 21
+    assert visible_entries(entries, SORTED_OUT, "", "title") == []
+    assert _titles(visible_entries(entries, "G1", "", "title")) == ["Low", "Ok"]

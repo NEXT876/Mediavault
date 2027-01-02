@@ -125,3 +125,18 @@ def test_busy_dialog_stays_until_the_call_returns(app):
     assert has_active_workers(window)
     assert dialog.isVisible()
     _wait(app, window)
+
+
+def test_random_skips_sorted_out_entries(monkeypatch):
+    pools = []
+    window = SimpleNamespace(
+        db=SimpleNamespace(get_random=lambda pool, *_: pools.append(pool)),
+        recent_picks=[],
+        _locate=lambda: LibraryRoot(folder=""),
+    )
+    monkeypatch.setattr(main_window.QMessageBox, "information", lambda *_: None)
+    keep = MediaItem("Keep", score=21)
+
+    MainWindow._pick_and_open(window, [MediaItem("Low", score=20), keep], True)
+
+    assert pools == [[keep]]

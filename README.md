@@ -28,6 +28,8 @@ art collectors (import with plugins, rediscover favorites) and photographers
 
 - Responsive grid of images and videos, with groups, full-text search and
   sorting by title, score or last viewed
+- Items with a score of 20 or less are sorted out automatically: hidden from the
+  grid and random picks until you choose "Aussortiert" or their score rises
 - Multi-select with batch rating, grouping and deleting; bulk import with
   duplicate detection
 - Scores from 1 to 100, random picks (including **Smart** mode, which weighs

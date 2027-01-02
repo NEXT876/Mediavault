@@ -21,6 +21,7 @@ from mediavault.importer import content_hash, import_paths
 from mediavault.models import (
     MODE_AI,
     MODE_NORMAL,
+    SORTED_OUT_MAX,
     ImportResult,
     LibraryRoot,
     MediaItem,
@@ -32,6 +33,9 @@ from mediavault.volumes import absolute_path, is_inside, path_key, stored_path
 logger = logging.getLogger(__name__)
 
 ALL_GROUPS = "Alle Gruppen"
+# Filter for entries with a very low score. The score in the name keeps it apart
+# from a group the user may have called "Aussortiert".
+SORTED_OUT = f"Aussortiert (Score ≤ {SORTED_OUT_MAX})"
 
 # (key, label) pairs; the key is what visible_entries understands.
 SORT_MODES = (
@@ -65,9 +69,13 @@ def visible_entries(
 ) -> list[MediaItem]:
     """Filter entries by group and search text, then sort them for the card grid.
 
+    Sorted-out entries (:attr:`MediaItem.sorted_out`) only appear under
+    :data:`SORTED_OUT`, never in their own group or in a search.
+
     Args:
         entries: All entries of the current page.
-        group_filter: Group name, or :data:`ALL_GROUPS` / empty for no filter.
+        group_filter: Group name, :data:`ALL_GROUPS` / empty for no filter, or
+            :data:`SORTED_OUT`.
         query: Case-insensitive search text; matches title, description, group
             and the AI prompts.
         sort_mode: One of the keys in :data:`SORT_MODES`; unknown keys sort by
@@ -77,8 +85,9 @@ def visible_entries(
         A new, sorted list. "last_watched" puts entries that were never watched
         last; score sorting breaks ties by title.
     """
-    entries = list(entries)
-    if group_filter and group_filter != ALL_GROUPS:
+    only_sorted_out = group_filter == SORTED_OUT
+    entries = [entry for entry in entries if entry.sorted_out == only_sorted_out]
+    if group_filter and group_filter not in (ALL_GROUPS, SORTED_OUT):
         entries = [entry for entry in entries if entry.group == group_filter]
     needle = query.strip().casefold()
     if needle:

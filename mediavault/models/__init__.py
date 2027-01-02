@@ -16,7 +16,7 @@ Import the classes from this package (``from mediavault.models import
 MediaItem``); the submodules are only an internal grouping.
 """
 
-from mediavault.models.media import MediaItem, MediaType
+from mediavault.models.media import SORTED_OUT_MAX, MediaItem, MediaType
 from mediavault.models.posts import FetchResult, RemotePost
 from mediavault.models.results import CopyResult, DownloadResult, ImportResult
 from mediavault.models.vault import (
@@ -30,6 +30,7 @@ from mediavault.models.vault import (
 __all__ = [
     "MODE_AI",
     "MODE_NORMAL",
+    "SORTED_OUT_MAX",
     "CopyResult",
     "DownloadResult",
     "FetchResult",

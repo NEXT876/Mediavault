@@ -1,5 +1,5 @@
 // Random picks like the desktop app (MediaDatabase.get_random): pool, smart weights, last picks excluded.
-import { collectMedia, randomPool, pickRandom, smartWeight } from './logic.js'
+import { collectMedia, randomPool, pickRandom, smartWeight, sortedOut } from './logic.js'
 import * as scores from './scores.js'
 
 const RECENT_PICKS = 2
@@ -11,7 +11,9 @@ export const end = () => { sess = null }
 export const reset = () => { recent = []; sess = null } // folder changed
 
 function draw() {
-  const node = pickRandom(sess.pool, sess.weightOf, recent)
+  // a rating during the session may have sorted items out; when none is left, stay on the current one
+  const pool = sess.pool.filter(n => !sortedOut(scores.item(n)))
+  const node = pickRandom(pool, sess.weightOf, recent) ?? sess.history[sess.pos]
   recent = [...recent.filter(n => n !== node), node].slice(-RECENT_PICKS)
   sess.history.length = sess.pos + 1 // a new pick after going back drops the forward history
   sess.history.push(node)

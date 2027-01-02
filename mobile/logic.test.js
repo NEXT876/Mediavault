@@ -425,3 +425,11 @@ test('retryPause waits out the delay and an offline phase, and ends when cancell
   await retryPause(0, { online: () => false, cancelled: () => stop, step: 5 }) // would never end otherwise
   assert.ok(stop)
 })
+
+test('sorted-out items never enter the random pool, unknown files do', () => {
+  const nodes = [{ name: 'low.jpg' }, { name: 'ok.jpg' }, { name: 'new.jpg' }]
+  const items = { 'low.jpg': { score: 20, group: 'G' }, 'ok.jpg': { score: 21, group: 'G' } }
+  const pool = groups => randomPool(nodes, { kinds: ['image'], groups }, n => items[n.name]).map(n => n.name)
+  assert.deepEqual(pool(null), ['ok.jpg', 'new.jpg'])
+  assert.deepEqual(pool(['G']), ['ok.jpg'])
+})
