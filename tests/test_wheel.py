@@ -71,7 +71,7 @@ def test_all_groups_overwrite_warns_when_entries_are_unsaved(page, monkeypatch):
 
     page.load_all_groups()
 
-    assert len(calls) == 1 and "nicht als Config" in calls[0]
+    assert len(calls) == 1 and "nicht als Liste" in calls[0]
     assert "Pizza" in page.editor.toPlainText()  # untouched
 
 

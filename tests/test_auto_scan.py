@@ -4,13 +4,15 @@ import os
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
+from collections import Counter  # noqa: E402
 from types import SimpleNamespace  # noqa: E402
 
 import pytest  # noqa: E402
 
+from mediavault.cloud_sync import Preview  # noqa: E402
 from mediavault.gui import main_window  # noqa: E402
 from mediavault.gui.main_window import MainWindow  # noqa: E402
-from mediavault.models import VaultConfig  # noqa: E402
+from mediavault.models import ImportResult, VaultConfig  # noqa: E402
 
 
 class _Window:
@@ -19,6 +21,8 @@ class _Window:
     auto_scan_folder = MainWindow.auto_scan_folder
     _on_auto_scanned = MainWindow._on_auto_scanned
     _report_sync = MainWindow._report_sync
+    _show_scan_notice = MainWindow._show_scan_notice
+    _remove_missing = MainWindow._remove_missing
 
     def __init__(self, ai=False, available=True):
         self.config = SimpleNamespace(
@@ -27,6 +31,10 @@ class _Window:
         self.db = object()
         self.location = SimpleNamespace(available=available, folder="/lib")
         self.calls = []
+        self.notices = []
+        self.notice = SimpleNamespace(
+            show_notice=lambda text, *action: self.notices.append((text, *action))
+        )
 
     def _locate(self):
         return self.location
@@ -56,7 +64,7 @@ def test_grid_refreshes_only_after_the_scan_finished(monkeypatch):
     # The worker still writes to the database: the grid must not read it yet.
     assert window.calls == []
 
-    pending[0](SimpleNamespace(error=None, result=SimpleNamespace(added=0)))
+    pending[0](SimpleNamespace(error=None, result=ImportResult()))
     assert window.calls == ["phone", "refresh"]
 
 
@@ -89,11 +97,36 @@ def test_sync_button_reports_the_result(monkeypatch):
     window._on_folder_synced = lambda added: window.calls.append("synced")
 
     window.auto_scan_folder(report=True)
-    result = SimpleNamespace(added=2, duplicates=1, removed=3, cleaned=4)
+    result = ImportResult(added=2, duplicates=1, missing=3, cleaned=4)
     pending[0](SimpleNamespace(error=None, result=result))
 
     assert window.calls == ["phone", "refresh", "synced"]
-    assert shown == ["2 neu, 3 entfernt (Datei gelöscht), 4 doppelte Dateien gelöscht"]
+    assert shown == [
+        "2 neue Dateien aufgenommen\n"
+        "4 doppelte Dateien in den Papierkorb verschoben\n"
+        "3 Dateien nicht gefunden (Einträge bleiben)"
+    ]
+    assert window.notices[0][1] == "Einträge entfernen …"
+
+
+@pytest.mark.parametrize(
+    "error, result, expected",
+    [
+        (None, ImportResult(added=3), None),
+        (None, ImportResult(cleaned=1), "1 doppelte Datei in den Papierkorb"),
+        (None, ImportResult(missing=2), "2 Dateien fehlen im Ordner"),
+        (OSError("kaputt"), None, "kaputt"),
+    ],
+)
+def test_start_scan_reports_above_the_grid(monkeypatch, error, result, expected):
+    pending = _capture_worker(monkeypatch)
+    window = _Window()
+
+    window.auto_scan_folder()
+    pending[0](SimpleNamespace(error=error, result=result))
+
+    texts = [notice[0] for notice in window.notices]
+    assert texts == [] if expected is None else expected in texts[0]
 
 
 def test_cloud_sync_pushes_the_phone_data_before_reporting(monkeypatch):
@@ -109,13 +142,39 @@ def test_cloud_sync_pushes_the_phone_data_before_reporting(monkeypatch):
     window._on_folder_synced = lambda added: window.calls.append("synced")
 
     window.auto_scan_folder(report=True)
-    result = SimpleNamespace(added=0, duplicates=0, removed=0, cleaned=0)
+    result = ImportResult()
     pending[0](SimpleNamespace(error=None, result=result))
     assert window.calls == ["phone", "refresh"] and shown == []
 
     pending[1](SimpleNamespace(error=RuntimeError("offline"), result=None))
-    assert window.calls == ["phone", "refresh", "synced"]
-    assert "offline" in shown[0] and shown[1].startswith("0 neu")
+    # A failed cloud sync is no sync: the sidebar keeps the old time.
+    assert window.calls == ["phone", "refresh"]
+    assert len(shown) == 1 and "offline" in shown[0]
+    assert "neuesten Stand" not in shown[0]
+
+
+def test_sync_report_names_phone_ratings_and_skips_zeros(monkeypatch):
+    shown = []
+    monkeypatch.setattr(
+        main_window.QMessageBox, "information", lambda *args: shown.append(args[2])
+    )
+    window = _Window()
+    window._on_folder_synced = lambda added: None
+    worker = SimpleNamespace(error=None, result=ImportResult())
+
+    # Only the app's own files moved: the ratings in them are what counts.
+    own = "löschen: _MediaVault/changes/1-a.json"
+    window._cloud_plan = Preview(deletes=1, names=[own])
+    window._report_sync(worker, from_phone=Counter(rate=2, set=1, view=1))
+    window._cloud_plan = Preview(copies=1, deletes=1, names=["übertragen: a.jpg", own])
+    window._report_sync(worker)
+    window._report_sync(worker)
+
+    assert shown == [
+        "3 Bewertungen vom Handy übernommen\n1 Aufruf vom Handy übernommen",
+        "1 Datei mit der Cloud abgeglichen",
+        "Alles ist schon auf dem neuesten Stand.",
+    ]
 
 
 def test_duplicate_auto_scan_for_same_db_is_skipped(monkeypatch):
@@ -126,7 +185,7 @@ def test_duplicate_auto_scan_for_same_db_is_skipped(monkeypatch):
     window.auto_scan_folder()
     assert len(pending) == 1
 
-    pending[0](SimpleNamespace(error=None, result=SimpleNamespace(added=0)))
+    pending[0](SimpleNamespace(error=None, result=ImportResult()))
     window.auto_scan_folder()
     assert len(pending) == 2
 
@@ -142,6 +201,7 @@ def test_activate_config_syncs_previous_library_before_switching():
             self.db = object()
             self.plugin_import = SimpleNamespace(abandon=lambda: calls.append("abandon"))
             self.grid = SimpleNamespace(forget_all=lambda: calls.append("forget"))
+            self.notice = SimpleNamespace(hide=lambda: None)
             self.folder_sync = SimpleNamespace(reset=lambda: calls.append("reset"))
             self.inp_search = SimpleNamespace(
                 blockSignals=lambda _b: None, clear=lambda: None
@@ -189,7 +249,7 @@ def test_scan_spares_other_libraries_and_trashes_duplicates(monkeypatch):
     window.configs = [window.config, other, VaultConfig("C", db_path="c.json")]
 
     window.auto_scan_folder()
-    work[0]()
+    work[0](lambda percent, text: None, lambda: False)
 
     assert calls["exclude"] == ["/other"]
     with pytest.raises(OSError):

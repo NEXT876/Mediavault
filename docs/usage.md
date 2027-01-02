@@ -13,16 +13,16 @@
 | Space | Select or deselect the current tile |
 | Esc | Clear the selection; in the search field, clear the search |
 | Delete | Delete the selected entries |
-| Ctrl+F | Focus the search field (Down jumps to the tiles) |
+| Ctrl+F | Go to the library and focus the search field (Down jumps to the tiles) |
 | Ctrl+N | New entry |
 | Ctrl+1 / Ctrl+2 / Ctrl+3 | Images / videos / prize wheel |
-| Ctrl+R / Ctrl+G | Random pick from the current view / the whole library |
+| Ctrl+R / Ctrl+G | Random pick from the tiles shown now (with search and group) / the whole library |
 | Ctrl+Shift+R / Ctrl+Shift+G | The same as a **Smart** pick |
 | F1 | Show all shortcuts |
 | Double-click | Open the detail view |
 | Ctrl+Enter | Spin the prize wheel |
 
-Ctrl+A, Ctrl+F, Esc, Delete and the tile keys only work on the library grid page.
+Ctrl+A, Ctrl+R, Esc, Delete and the tile keys only work on the library grid page.
 
 In the detail view:
 
@@ -30,15 +30,27 @@ In the detail view:
 | --- | --- |
 | Left / Right | Previous / next entry of the grid |
 | 1 to 5 | Rate the entry |
+| Ctrl+Z | Take back the last rating |
+| R | Draw again after a random pick |
 | Enter | Open the file |
 | E | Edit the entry |
 | V | Open the video in your video editor |
 | Shift+V | Choose another video editor |
 | Esc | Close |
 
+An image shown for three seconds, a rating and opening the file each count as a
+viewing.
+
 The first time you open a video in the editor, MediaVault asks for the program
 (e.g. Shotcut or Kdenlive) and remembers it. Export the result as a new file in
 the library folder; the next folder sync adds it as its own entry.
+
+## Folder scans
+
+MediaVault scans the library folder at startup and when you click
+"Synchronisieren". You can cancel a scan; files added until then stay. When a
+file is missing, its entry and score stay, and a line above the tiles offers to
+remove these entries.
 
 ## Plugins
 
@@ -53,8 +65,8 @@ The interface and an example are in [plugins/README.md](../plugins/README.md).
 
 ## Themes
 
-The theme button at the bottom of the sidebar switches to the next theme
-(dark, light, neon, then dark again). MediaVault remembers the choice.
+The theme button at the bottom of the sidebar opens a menu with the three
+themes. MediaVault remembers the choice.
 
 | Dark (default) | Light | Neon |
 | --- | --- | --- |

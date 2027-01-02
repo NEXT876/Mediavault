@@ -26,6 +26,7 @@ class _Box:
     def setWindowTitle(self, text): ...
     def setText(self, text): ...
     def setInformativeText(self, text): ...
+    def setDefaultButton(self, button): ...
 
     def addButton(self, text, role):
         self._buttons[text] = object()
@@ -55,6 +56,7 @@ class _Window:
         )
         self.recent_picks = list(entries)
         self.location = LibraryRoot(folder=folder)
+        self.config = SimpleNamespace(has_folder=bool(folder))
         self.ready = ready
         self.forgotten, self.deleted = set(), set()
 

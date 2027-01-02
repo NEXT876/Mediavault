@@ -95,6 +95,8 @@ def test_text_contrast_meets_wcag_aa(name):
     # Danger buttons and score badges use white text (see the stylesheet).
     for key in ("danger", "score_high", "score_mid", "score_low", "score_bad"):
         pairs.append(("#ffffff", key))
+    for bg in ("input_bg", "surface", "bg"):  # edges of fields and check boxes
+        assert _contrast(colors["field_border"], colors[bg]) >= 3, (name, bg)
     for fg, bg in pairs:
         ratio = _contrast(colors.get(fg, fg), colors[bg])
         assert ratio >= 4.5, (name, fg, bg, round(ratio, 2))

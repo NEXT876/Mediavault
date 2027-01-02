@@ -171,6 +171,8 @@ def import_paths(
     mode: str,
     root: str = "",
     transfer: Callable[[str], str | None] | None = None,
+    progress: Callable[[], None] | None = None,
+    cancelled: Callable[[], bool] | None = None,
 ) -> ImportResult:
     """Import files as entries, skipping duplicates and files without AI metadata.
 
@@ -190,6 +192,9 @@ def import_paths(
         mode: Config mode, see :func:`build_entry`.
         root: Volume root for relative storage, or empty.
         transfer: Optional copy step, see above.
+        progress: Called before each file.
+        cancelled: Stops the run when it returns True; files imported so far
+            are kept.
 
     Returns:
         Counts of added, duplicate, skipped and failed files.
@@ -199,6 +204,10 @@ def import_paths(
         index = _Index(db, type_str, root)
         new_entries: list[MediaItem] = []
         for path in paths:
+            if cancelled is not None and cancelled():
+                break
+            if progress is not None:
+                progress()
             # Same file name in another folder is fine; path, content hash and AI
             # generation key decide what counts as a duplicate.
             path_key = volumes.path_key(path, root)

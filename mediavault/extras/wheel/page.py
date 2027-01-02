@@ -50,6 +50,7 @@ from PyQt6.QtWidgets import (
     QMessageBox,
     QPlainTextEdit,
     QPushButton,
+    QScrollArea,
     QSizePolicy,
     QVBoxLayout,
     QWidget,
@@ -65,6 +66,7 @@ from mediavault.extras.wheel.group_dialog import GroupPickDialog
 from mediavault.gui.widgets import button
 
 DEMO_ENTRIES = ("Pizza", "Sushi", "Burger", "Pasta", "Salat", "Döner", "Ramen", "Curry")
+PANEL_WIDTH = 400
 
 # Slice colors of the wheel of fortune; vivid enough for both themes and
 # led by the dark theme's primary blue.
@@ -171,7 +173,7 @@ class WheelWidget(QWidget):
         self._animation.setEasingCurve(QEasingCurve.Type.OutQuart)
         self._animation.finished.connect(self._on_spin_finished)
 
-        self.setMinimumSize(360, 360)
+        self.setMinimumSize(240, 240)
         self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
         self.setCursor(Qt.CursorShape.PointingHandCursor)
 
@@ -388,7 +390,7 @@ class WheelWidget(QWidget):
         painter.drawEllipse(center, hub_radius + 5.0, hub_radius + 5.0)
 
         font = QFont(self.font())
-        font.setPixelSize(max(8, int(hub_radius * 0.32)))
+        font.setPixelSize(max(8, int(hub_radius * 0.3)))
         font.setWeight(QFont.Weight.Bold)
         painter.setFont(font)
         painter.setPen(QColor(colors["text_muted"]))
@@ -400,7 +402,7 @@ class WheelWidget(QWidget):
                 hub_radius * 2,
             ),
             Qt.AlignmentFlag.AlignCenter,
-            "SPIN",
+            "DREHEN",
         )
 
     def _paint_pointer(self, painter: QPainter, center: QPointF, radius: float) -> None:
@@ -548,7 +550,12 @@ class WheelPage(QWidget):
     wheel spins, every control that could replace the entries is locked.
     Before entries are replaced (applying a config, loading groups), unsaved
     entries trigger a warning with the option to save them first.
+
+    Signals:
+        group_random_requested(str): Open a random entry of the drawn group.
     """
+
+    group_random_requested = pyqtSignal(str)
 
     def __init__(
         self,
@@ -576,7 +583,15 @@ class WheelPage(QWidget):
 
         self.wheel = WheelWidget(colors)
         layout.addWidget(self.wheel, 1)
-        layout.addWidget(self._build_panel(), 0)
+        # Scrolls in a low window, where the panel would not fit.
+        scroll = QScrollArea()
+        scroll.setObjectName("WheelScroll")
+        scroll.setFrameShape(QFrame.Shape.NoFrame)
+        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        scroll.setWidgetResizable(True)
+        scroll.setFixedWidth(PANEL_WIDTH)
+        scroll.setWidget(self._build_panel())
+        layout.addWidget(scroll, 0)
         # Focusing the page focuses the editor, so callers need no internals.
         self.setFocusProxy(self.editor)
 
@@ -612,7 +627,6 @@ class WheelPage(QWidget):
         """
         panel = QFrame()
         panel.setObjectName("WheelPanel")
-        panel.setFixedWidth(400)
         layout = QVBoxLayout(panel)
         layout.setContentsMargins(20, 20, 20, 20)
         layout.setSpacing(0)
@@ -638,11 +652,11 @@ class WheelPage(QWidget):
         layout.addSpacing(6)
         config_row = QHBoxLayout()
         config_row.setSpacing(6)
-        self.apply_button = self._small_button("Anwenden", "Gewählte Config laden")
+        self.apply_button = self._small_button("Anwenden", "Gewählte Liste laden")
         self.save_button = self._small_button(
-            "Speichern", "Aktuelle Einträge als Config speichern"
+            "Speichern", "Aktuelle Einträge als Liste speichern"
         )
-        self.delete_button = self._small_button("Löschen", "Gewählte Config löschen")
+        self.delete_button = self._small_button("Löschen", "Gewählte Liste löschen")
         for btn in (self.apply_button, self.save_button, self.delete_button):
             config_row.addWidget(btn)
         layout.addLayout(config_row)
@@ -663,7 +677,7 @@ class WheelPage(QWidget):
         self.editor = QPlainTextEdit()
         self.editor.setPlaceholderText("Ein Eintrag pro Zeile …")
         self.editor.setTabChangesFocus(True)
-        self.editor.setMinimumHeight(180)
+        self.editor.setMinimumHeight(80)
         layout.addWidget(self.editor, 1)
         layout.addSpacing(8)
 
@@ -702,6 +716,16 @@ class WheelPage(QWidget):
         self._winner_fade.setDuration(420)
         self._winner_fade.setEasingCurve(QEasingCurve.Type.OutCubic)
 
+        self.random_button = button(
+            "",
+            "secondary",
+            lambda: self.group_random_requested.emit(self.winner_label.text()),
+            tooltip="Zufälligen Eintrag aus dieser Gruppe öffnen",
+            cursor=True,
+        )
+        self.random_button.hide()
+        result_layout.addWidget(self.random_button)
+
         layout.addWidget(result_card)
         layout.addSpacing(14)
 
@@ -737,7 +761,7 @@ class WheelPage(QWidget):
         self.delete_button.setEnabled(has_configs)
         self.combo_config.setEnabled(has_configs)
         if not has_configs:
-            self.combo_config.addItem("– keine Configs gespeichert –")
+            self.combo_config.addItem("– keine Listen gespeichert –")
 
     def _persist_configs(self) -> bool:
         """Write the configs to disk; show a warning and return False on failure."""
@@ -767,7 +791,7 @@ class WheelPage(QWidget):
             self.combo_config.currentData() or ""
         )
         name, ok = QInputDialog.getText(
-            self, "Config speichern", "Name der Config:", text=suggestion
+            self, "Liste speichern", "Name der Liste:", text=suggestion
         )
         name = name.strip()
         if not ok or not name:
@@ -775,8 +799,9 @@ class WheelPage(QWidget):
         if name in self._configs and self._configs[name] != entries:
             answer = QMessageBox.question(
                 self,
-                "Config überschreiben?",
-                f"Die Config „{name}“ existiert bereits und wird überschrieben.",
+                "Liste überschreiben?",
+                f"Die Liste „{name}“ existiert bereits und wird überschrieben.",
+                defaultButton=QMessageBox.StandardButton.No,
             )
             if answer != QMessageBox.StandardButton.Yes:
                 return False
@@ -798,7 +823,10 @@ class WheelPage(QWidget):
         if name not in self._configs:
             return
         answer = QMessageBox.question(
-            self, "Config löschen?", f"Die Config „{name}“ wirklich löschen?"
+            self,
+            "Liste löschen?",
+            f"Die Liste „{name}“ wirklich löschen?",
+            defaultButton=QMessageBox.StandardButton.No,
         )
         if answer != QMessageBox.StandardButton.Yes:
             return
@@ -819,7 +847,7 @@ class WheelPage(QWidget):
         box.setIcon(QMessageBox.Icon.Warning)
         box.setWindowTitle("Nicht gespeicherte Einträge")
         box.setText(
-            f"Die aktuellen {len(entries)} Einträge sind nicht als Config "
+            f"Die aktuellen {len(entries)} Einträge sind nicht als Liste "
             "gespeichert und gehen beim Überschreiben verloren."
         )
         overwrite = box.addButton(
@@ -890,6 +918,7 @@ class WheelPage(QWidget):
         self.spin_button.setEnabled(False)
         self.spin_button.setText("Dreht …")
         self.winner_label.setText("…")
+        self.random_button.hide()
         self._winner_effect.setOpacity(1.0)
 
     def _set_editing_enabled(self, enabled: bool) -> None:
@@ -913,6 +942,9 @@ class WheelPage(QWidget):
         self.spin_button.setText("Drehen")
         self.spin_button.setEnabled(bool(self.wheel.entries))
         self.winner_label.setText(winner or "Kein Ergebnis")
+        if winner in self._group_provider():
+            self.random_button.setText("⚄  Zufall aus der Gruppe")
+            self.random_button.show()
         self._winner_fade.stop()
         self._winner_fade.setStartValue(0.0)
         self._winner_fade.setEndValue(1.0)

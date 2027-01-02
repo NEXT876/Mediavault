@@ -17,13 +17,20 @@ Dialogs that change entries save the database themselves, except
 
 import os
 import time
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Iterable, Sequence
 from functools import partial
 from html import escape
 from typing import Any
 
-from PyQt6.QtCore import QEvent, QEventLoop, QObject, QSettings, QSize, Qt
-from PyQt6.QtGui import QIcon, QKeySequence, QPixmap, QResizeEvent, QShortcut
+from PyQt6.QtCore import QEvent, QEventLoop, QObject, QSettings, QSize, Qt, QTimer
+from PyQt6.QtGui import (
+    QIcon,
+    QImageReader,
+    QKeySequence,
+    QPixmap,
+    QResizeEvent,
+    QShortcut,
+)
 from PyQt6.QtWidgets import (
     QApplication,
     QCheckBox,
@@ -53,17 +60,22 @@ from mediavault.gui.theme import APPLICATION, ORGANIZATION
 from mediavault.gui.widgets import (
     DETAIL_IMAGE_MIN,
     FORM_WIDTH,
+    SMART_ALIGN,
     FitImage,
     button,
     field_label,
     form_layout,
     hint_label,
+    plural,
 )
 from mediavault.importer import content_hash
 from mediavault.models import MODE_AI, MODE_NORMAL, MediaItem, MediaType, VaultConfig
 
 VIDEO_EDITOR_KEY = "video_editor"  # QSettings: path of the chosen program
 TEXT_MIN_HEIGHT = 56  # two readable lines in the detail view
+VIEW_MS = 3000  # an image shown this long counts as seen
+RATING_HINT = "Bewerten (Tasten 1–5): 1 = schlecht (−10) … 5 = super (+10)"
+NO_GROUP = "Ohne Gruppe"
 
 
 class _OutsideClickCloser(QObject):
@@ -112,10 +124,12 @@ class DetailDialog(QDialog):
     """Dialog with preview, statistics and rating buttons for one entry.
 
     Rating buttons 1-5 change the score by -10/-5/0/+5/+10 (clamped to 1-100)
-    and also count as a viewing. Opening the file counts as a viewing too.
-    Every change is saved immediately.
+    and also count as a viewing. Opening the file counts as a viewing too, and
+    so does looking at an image for :data:`VIEW_MS`. Every change is saved
+    immediately; the last ratings of the shown entry can be undone.
 
-    Keyboard: 1-5 rate, the left and right arrow show the neighbouring entry,
+    Keyboard: 1-5 rate, Ctrl+Z undoes a rating, R draws again after a random
+    pick, the left and right arrow show the neighbouring entry,
     E edits, V opens a video in the video editor (Shift+V chooses another one),
     Enter opens the file and Esc closes.
 
@@ -134,6 +148,7 @@ class DetailDialog(QDialog):
         root: str = "",
         preview_file: Callable[[MediaItem], str] | None = None,
         entries: Sequence[MediaItem] = (),
+        redraw: Callable[[], MediaItem | None] | None = None,
     ) -> None:
         """Initialize the detail dialog for ``entry``.
 
@@ -146,6 +161,7 @@ class DetailDialog(QDialog):
             preview_file: Returns an entry's cached preview on disk, larger than
                 the grid's; used for videos, which have no image file of their own.
             entries: Entries to browse through, in display order.
+            redraw: Draws the next random entry; adds the "Nochmal" button.
         """
         super().__init__(parent)
         self.entry = entry
@@ -153,10 +169,19 @@ class DetailDialog(QDialog):
         self.preview_file = preview_file
         self.get_pixmap = get_pixmap_func
         self.root = root
-        self.entries = list(entries) if entry in entries else [entry]
-        self.setMinimumSize(540, 720)
-        # Room for the texts, so they do not squeeze the image.
-        self.resize(560, 880 if entry.ai_meta or entry.description else 760)
+        self._browsable = list(entries)
+        self.entries = self._browsable if entry in entries else [entry]
+        self._redraw = redraw
+        self._undo: list[tuple[int, int, int, float]] = []
+        self._view_timer = QTimer(self)
+        self._view_timer.setSingleShot(True)
+        self._view_timer.setInterval(VIEW_MS)
+        self._view_timer.timeout.connect(self._count_view)
+        self.setMinimumSize(540, 560)
+        # Room for the texts, so they do not squeeze the image; never taller than
+        # the screen, or the rating buttons end up below its edge.
+        wanted = 880 if entry.ai_meta or entry.description else 760
+        self.resize(560, min(wanted, self.screen().availableGeometry().height() - 48))
         self.edit_requested = False
         frame = QVBoxLayout(self)
         frame.setContentsMargins(0, 0, 0, 0)
@@ -169,6 +194,9 @@ class DetailDialog(QDialog):
         self._add_shortcut("Left", partial(self._browse, -1))
         self._add_shortcut("Right", partial(self._browse, 1))
         self._add_shortcut("E", self._trigger_edit)
+        self._add_shortcut("Ctrl+Z", self._undo_rating)
+        if redraw is not None:
+            self._add_shortcut("R", self._draw_again).setAutoRepeat(False)
         for key, choose in (("V", False), ("Shift+V", True)):
             shortcut = self._add_shortcut(key, partial(self._open_editor, choose))
             shortcut.setAutoRepeat(False)  # a held key must not start many editors
@@ -179,12 +207,29 @@ class DetailDialog(QDialog):
         shortcut.activated.connect(slot)
         return shortcut
 
+    def done(self, result: int) -> None:
+        """Close the dialog; a view cut short does not count."""
+        self._view_timer.stop()
+        super().done(result)
+
     def _browse(self, step: int) -> None:
         """Show the entry ``step`` places further in the list; stop at its ends."""
         index = self.entries.index(self.entry) + step
         if not 0 <= index < len(self.entries):
             return
-        self.entry = self.entries[index]
+        self._show_entry(self.entries[index])
+
+    def _draw_again(self) -> None:
+        """Show the next random entry in the same dialog."""
+        entry = self._redraw()
+        if entry is not None:
+            self.entries = self._browsable if entry in self._browsable else [entry]
+            self._show_entry(entry)
+
+    def _show_entry(self, entry: MediaItem) -> None:
+        """Replace the shown entry and rebuild the content."""
+        self.entry = entry
+        self._undo.clear()
         old, self._body = self._body, QWidget()
         self.layout().replaceWidget(old, self._body)
         old.hide()
@@ -212,6 +257,10 @@ class DetailDialog(QDialog):
         appear when the entry has them.
         """
         self.setWindowTitle(self.entry.title)
+        if self.entry.entry_type == MediaType.IMAGE:
+            self._view_timer.start()
+        else:
+            self._view_timer.stop()
         outer = QVBoxLayout(self._body)
         outer.setContentsMargins(24, 24, 24, 24)
         outer.setSpacing(12)
@@ -259,6 +308,9 @@ class DetailDialog(QDialog):
         layout.addWidget(grp_lbl)
 
         self._btn_play = None
+        main_row = QHBoxLayout()
+        main_row.setSpacing(8)
+        layout.addLayout(main_row)
         if self.entry.file_path:
             self._btn_play = btn_play = button(
                 "▶  Abspielen / Öffnen",
@@ -267,8 +319,17 @@ class DetailDialog(QDialog):
                 tooltip="Enter",
                 cursor=True,
             )
-            layout.addWidget(btn_play)
-            btn_play.setDefault(True)
+            main_row.addWidget(btn_play, 1)
+        if self._redraw is not None:
+            btn_again = button(
+                "⚄  Nochmal",
+                "secondary",
+                self._draw_again,
+                tooltip="Nächster Zufallstreffer (R)",
+                cursor=True,
+            )
+            btn_again.setAutoDefault(False)
+            main_row.addWidget(btn_again)
 
         if self.entry.description:
             desc = QTextEdit()
@@ -308,11 +369,10 @@ class DetailDialog(QDialog):
         self.lbl_stats.setAlignment(Qt.AlignmentFlag.AlignCenter)
         layout.addWidget(self.lbl_stats)
 
-        rating_hint = hint_label(
-            "Bewerten (Tasten 1–5): 1 = schlecht (−10) … 5 = super (+10)"
-        )
-        rating_hint.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        layout.addWidget(rating_hint)
+        self.lbl_rating = hint_label(RATING_HINT)
+        self.lbl_rating.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.lbl_rating.linkActivated.connect(lambda _href: self._undo_rating())
+        layout.addWidget(self.lbl_rating)
         rating_layout = QHBoxLayout()
         rating_layout.setSpacing(8)
         for rating in range(1, 6):
@@ -323,6 +383,7 @@ class DetailDialog(QDialog):
                 tooltip=f"Bewertung {rating}: Score {phone.RATE_DELTA[rating]:+d}",
                 cursor=True,
             )
+            btn.setAccessibleName(btn.toolTip())
             btn.setAutoDefault(False)  # Enter must never rate by accident
             rating_layout.addWidget(btn)
         layout.addLayout(rating_layout)
@@ -389,13 +450,16 @@ class DetailDialog(QDialog):
         """
         path = volumes.absolute_path(self.entry.file_path, self.root)
         if not path or not os.path.isfile(path):
+            # Only stick libraries store relative paths.
+            unplugged = not self.root and not os.path.isabs(self.entry.file_path)
             QMessageBox.warning(
                 self,
                 "Nicht verfügbar",
                 "Die Datei ist nicht erreichbar. Ist der Stick mit dieser "
                 "Mediathek verbunden?"
-                if not self.root
-                else "Die Datei wurde auf dem Stick nicht gefunden.",
+                if unplugged
+                else "Die Datei wurde nicht gefunden. Wurde sie verschoben oder "
+                f"gelöscht?\n\nErwartet unter:\n{path}",
             )
             return ""
         return path
@@ -436,9 +500,13 @@ class DetailDialog(QDialog):
         if not path:
             return
         file_dialogs.open_file(path)
+        self._count_view()
+
+    def _count_view(self) -> None:
+        """Count one viewing of the shown entry."""
+        self._view_timer.stop()
         if not self.db.read_only:
-            self.entry.watched_counter += 1
-            self.entry.last_watched = time.time()
+            phone.apply_event(self.entry, {"kind": "view", "at": time.time()})
             self._persist_stats()
 
     def _apply_rating(self, rating: int) -> None:
@@ -454,10 +522,32 @@ class DetailDialog(QDialog):
                 "Die Mediathek ist schreibgeschützt. Änderungen sind gesperrt.",
             )
             return
-        phone.apply_event(
-            self.entry, {"kind": "rate", "value": rating, "at": time.time()}
+        self._view_timer.stop()  # the rating counts as the viewing
+        entry = self.entry
+        before = entry.score
+        self._undo.append(
+            (before, entry.rating_count, entry.watched_counter, entry.last_watched)
         )
+        phone.apply_event(entry, {"kind": "rate", "value": rating, "at": time.time()})
         self._persist_stats()
+        text = f"Score {before} → {entry.score}"
+        if entry.sorted_out:
+            text += " · jetzt unter „Aussortiert“"
+        self.lbl_rating.setText(f'{text} · <a href="undo">Rückgängig</a> (Strg+Z)')
+
+    def _undo_rating(self) -> None:
+        """Take back the last rating of the shown entry."""
+        if not self._undo:
+            return
+        entry = self.entry
+        (
+            entry.score,
+            entry.rating_count,
+            entry.watched_counter,
+            entry.last_watched,
+        ) = self._undo.pop()
+        self._persist_stats()
+        self.lbl_rating.setText(f"Zurückgenommen, Score wieder {entry.score}")
 
     def _trigger_edit(self) -> None:
         """Flag an edit request and close the dialog."""
@@ -506,10 +596,11 @@ class EditDialog(QDialog):
         self.root = root
         self.entry_type = entry.entry_type if entry else entry_type
         self.setWindowTitle("Bearbeiten" if entry else "Erstellen")
-        self.setMinimumSize(460, 640)
+        self.setMinimumSize(460, 560)
         self.resize(480, 680)
         self._build_ui()
         self._populate()
+        self._saved_values = self._values()
 
     def _build_ui(self) -> None:
         """Build the inputs for title, group, description, score and file paths."""
@@ -572,6 +663,37 @@ class EditDialog(QDialog):
             if self.entry_type == MediaType.VIDEO:
                 self.inp_video.setText(self.entry.video_link)
 
+    def _values(self) -> tuple[object, ...]:
+        """Return the inputs; a new entry's file is set by the caller, not typed."""
+        paths = (self.inp_img.text(),) if self.entry else ()
+        if self.entry and self.entry_type == MediaType.VIDEO:
+            paths += (self.inp_video.text(),)
+        return (
+            self.inp_title.text(),
+            self.inp_group.currentText(),
+            self.inp_desc.toPlainText(),
+            self.inp_score.value(),
+            *paths,
+        )
+
+    def reject(self) -> None:
+        """Ask before Esc, Cancel or the window button throw away typed changes."""
+        if self._values() != self._saved_values:
+            box = QMessageBox(self)
+            box.setWindowTitle("Änderungen verwerfen?")
+            box.setText("Deine Änderungen sind noch nicht gespeichert.")
+            discard = box.addButton(
+                "Verwerfen", QMessageBox.ButtonRole.DestructiveRole
+            )
+            stay = box.addButton(
+                "Weiter bearbeiten", QMessageBox.ButtonRole.RejectRole
+            )
+            box.setDefaultButton(stay)
+            box.exec()
+            if box.clickedButton() is not discard:
+                return
+        super().reject()
+
     def _path_row(
         self, layout: QVBoxLayout, label: str, title: str, file_filter: str
     ) -> QLineEdit:
@@ -599,7 +721,10 @@ class EditDialog(QDialog):
         entry keeps its old hash as long as it still points at the same file.
         """
         if not self.inp_title.text().strip():
-            QMessageBox.warning(self, "Fehler", "Titel ist erforderlich.")
+            QMessageBox.warning(
+                self, "Titel fehlt", "Bitte gib dem Eintrag einen Titel."
+            )
+            self.inp_title.setFocus()
             return
 
         title = self.inp_title.text().strip()
@@ -675,7 +800,8 @@ def group_checklist(groups: list[str]) -> tuple[QScrollArea, dict[str, QCheckBox
     vbox.setSpacing(6)
     boxes: dict[str, QCheckBox] = {}
     for group in groups:
-        boxes[group] = box = QCheckBox(group)
+        # "" stands for entries without a group; "&" alone would mark a shortcut.
+        boxes[group] = box = QCheckBox((group or NO_GROUP).replace("&", "&&"))
         box.setChecked(True)
         vbox.addWidget(box)
     vbox.addStretch()
@@ -698,12 +824,25 @@ class GroupRandomDialog(QDialog):
         result_pool: Entries matching the chosen groups and types, set when the
             dialog was accepted.
         smart: True when the user asked for a weighted ("Smart") pick.
+        unchecked: Groups and media types left out, to preset the next dialog.
     """
 
-    def __init__(self, parent: QWidget | None, db: MediaDatabase) -> None:
-        """Initialize the dialog with the groups of ``db``."""
+    def __init__(
+        self,
+        parent: QWidget | None,
+        db: MediaDatabase,
+        unchecked: Iterable[str] = (),
+    ) -> None:
+        """Initialize the dialog with the groups of ``db``.
+
+        Args:
+            parent: Parent window.
+            db: Database to draw from.
+            unchecked: ``unchecked`` of the previous dialog.
+        """
         super().__init__(parent)
         self.db = db
+        self.unchecked = set(unchecked)
         self.result_pool: list[MediaItem] = []
         self.smart = False
         self.setWindowTitle("Gruppen-Zufall")
@@ -715,9 +854,16 @@ class GroupRandomDialog(QDialog):
         """Build group checkboxes, type selection and action buttons."""
         layout = form_layout(self, 12)
 
-        layout.addWidget(field_label("Gruppen"))
-
-        scroll, self.group_boxes = group_checklist(self.db.get_all_groups())
+        groups = self.db.get_all_groups()
+        if any(not entry.group.strip() for entry in self.db.snapshot()):
+            groups.append("")
+        scroll, self.group_boxes = group_checklist(groups)
+        header = QHBoxLayout()
+        header.addWidget(field_label("Gruppen"))
+        header.addStretch()
+        header.addWidget(button("Alle", "ghost", lambda: self._set_all(True)))
+        header.addWidget(button("Keine", "ghost", lambda: self._set_all(False)))
+        layout.addLayout(header)
         layout.addWidget(scroll, 1)
 
         layout.addWidget(field_label("Medientyp"))
@@ -727,6 +873,11 @@ class GroupRandomDialog(QDialog):
         self.cb_img.setChecked(True)
         self.cb_vid = QCheckBox("Videos")
         self.cb_vid.setChecked(True)
+        # Media types cannot clash with group names here: they get a prefix.
+        self._boxes = {f"g:{group}": box for group, box in self.group_boxes.items()}
+        self._boxes |= {"t:image": self.cb_img, "t:video": self.cb_vid}
+        for key in self.unchecked & self._boxes.keys():
+            self._boxes[key].setChecked(False)
         type_row.addWidget(self.cb_img)
         type_row.addWidget(self.cb_vid)
         type_row.addStretch()
@@ -747,11 +898,17 @@ class GroupRandomDialog(QDialog):
             lambda: self._execute(True),
             tooltip="Gut bewertete und lange nicht gesehene Einträge kommen öfter",
         )
+        btn_smart.setStyleSheet(SMART_ALIGN)
         button_row.addWidget(btn_cancel)
         button_row.addStretch()
         button_row.addWidget(btn_normal)
         button_row.addWidget(btn_smart)
         layout.addLayout(button_row)
+
+    def _set_all(self, checked: bool) -> None:
+        """Check or uncheck every group."""
+        for box in self.group_boxes.values():
+            box.setChecked(checked)
 
     def _execute(self, smart: bool) -> None:
         """Build the pick pool from the chosen groups and types and close the dialog.
@@ -776,9 +933,11 @@ class GroupRandomDialog(QDialog):
         self.result_pool = [
             entry
             for entry in self.db.entries
-            if entry.group in selected_groups and entry.entry_type in selected_types
+            if entry.group.strip() in selected_groups
+            and entry.entry_type in selected_types
         ]
         self.smart = smart
+        self.unchecked = {k for k, box in self._boxes.items() if not box.isChecked()}
         self.accept()
 
 
@@ -818,7 +977,7 @@ class ConfigDialog(QDialog):
         self.wants_stick_setup = False
         self.changed = False
         self._current_db_path = current_db_path
-        self.setWindowTitle("Config wechseln")
+        self.setWindowTitle("Mediathek wechseln")
         self.setMinimumSize(520, 560)
         self._build_ui(current_db_path)
 
@@ -826,7 +985,7 @@ class ConfigDialog(QDialog):
         """Build the config list, the create form and the action buttons."""
         layout = form_layout(self, 10)
 
-        layout.addWidget(field_label("Bestehende Configs"))
+        layout.addWidget(field_label("Deine Mediatheken"))
         self.list_configs = QListWidget()
         for config in self.configs:
             item = QListWidgetItem(self._item_text(config))
@@ -839,14 +998,19 @@ class ConfigDialog(QDialog):
 
         list_buttons = QHBoxLayout()
         list_buttons.setSpacing(8)
-        list_buttons.addWidget(
-            button("Ausgewählte Config öffnen", "secondary", self._open_selected), 1
-        )
+        list_buttons.addStretch()
         list_buttons.addWidget(button("Bearbeiten…", "secondary", self._edit_selected))
         list_buttons.addWidget(button("Löschen", "danger", self._delete_selected))
         layout.addLayout(list_buttons)
 
-        layout.addWidget(field_label("Neu erstellen"))
+        # Opening is the common case, so the form only appears on request.
+        self.form_new = QWidget()
+        self.form_new.hide()
+        layout.addWidget(self.form_new)
+        outer, layout = layout, QVBoxLayout(self.form_new)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(10)
+        layout.addWidget(field_label("Neue Mediathek"))
         self.inp_name = QLineEdit()
         self.inp_name.setPlaceholderText("Name")
         layout.addWidget(self.inp_name)
@@ -860,7 +1024,7 @@ class ConfigDialog(QDialog):
         folder_row.setSpacing(8)
         self.inp_folder = QLineEdit()
         self.inp_folder.setPlaceholderText(
-            "Ordner (optional) – beim Start oder per Knopf scannen"
+            "Ordner (optional)"
         )
         folder_row.addWidget(self.inp_folder)
         btn_folder = button("Ordner wählen…", "secondary", self._choose_folder)
@@ -869,14 +1033,15 @@ class ConfigDialog(QDialog):
             "Vom Stick…",
             "secondary",
             self._request_stick_setup,
-            tooltip="Ordner auf einem Stick als eigene Config einrichten",
+            tooltip="Ordner auf einem Stick als eigene Mediathek einrichten",
         )
         folder_row.addWidget(btn_stick)
         layout.addLayout(folder_row)
 
         hint = hint_label(
-            "Ohne Ordner startet die Config leer; Medien danach einzeln importieren. "
-            "\"Vom Stick\" legt die Config direkt auf einem USB-Stick an.",
+            "Neue Dateien im Ordner kommen bei jedem Start dazu. Ohne Ordner "
+            "startet die Mediathek leer. „Vom Stick…“ legt sie auf einem "
+            "USB-Stick an.",
             "MutedLabel",
         )
         layout.addWidget(hint)
@@ -884,11 +1049,26 @@ class ConfigDialog(QDialog):
         buttons = QHBoxLayout()
         buttons.setSpacing(8)
         btn_cancel = button("Abbrechen", "ghost", self.reject)
-        btn_create = button("Erstellen && öffnen", "primary", self._create)
+        self.btn_new = button("Neue Mediathek …", "secondary", self._show_form)
+        self.btn_open = button("Öffnen", "primary", self._open_selected)
+        self.btn_create = button("Erstellen && öffnen", "primary", self._create)
+        self.btn_create.hide()
+        buttons.addWidget(self.btn_new)
         buttons.addStretch()
         buttons.addWidget(btn_cancel)
-        buttons.addWidget(btn_create)
-        layout.addLayout(buttons)
+        buttons.addWidget(self.btn_open)
+        buttons.addWidget(self.btn_create)
+        outer.addLayout(buttons)
+        self.btn_open.setDefault(True)
+
+    def _show_form(self) -> None:
+        """Switch from opening a library to creating one."""
+        self.form_new.show()
+        self.btn_new.hide()
+        self.btn_open.hide()
+        self.btn_create.show()
+        self.btn_create.setDefault(True)
+        self.inp_name.setFocus()
 
     def _choose_folder(self) -> None:
         """Pick a local media folder for a new config."""
@@ -916,7 +1096,7 @@ class ConfigDialog(QDialog):
         """Return the highlighted config, warning the user when none is selected."""
         item = self.list_configs.currentItem()
         if item is None:
-            QMessageBox.warning(self, "Hinweis", "Bitte eine Config auswählen.")
+            QMessageBox.warning(self, "Hinweis", "Bitte eine Mediathek auswählen.")
             return None
         db_path = item.data(Qt.ItemDataRole.UserRole)
         return next(config for config in self.configs if config.db_path == db_path)
@@ -980,16 +1160,17 @@ class ConfigDialog(QDialog):
             QMessageBox.warning(
                 self,
                 "Hinweis",
-                "Die geöffnete Config kann nicht gelöscht werden. "
-                "Öffne zuerst eine andere Config.",
+                "Die geöffnete Mediathek kann nicht gelöscht werden. "
+                "Öffne zuerst eine andere.",
             )
             return
         answer = QMessageBox.question(
             self,
-            "Config löschen",
-            f"Config „{config.name}“ aus der Liste löschen?\n\n"
+            "Mediathek löschen",
+            f"Mediathek „{config.name}“ aus der Liste löschen?\n\n"
             "Medien und Datenbank bleiben erhalten:\n"
             f"{config.db_path}",
+            defaultButton=QMessageBox.StandardButton.No,
         )
         if answer != QMessageBox.StandardButton.Yes:
             return
@@ -1019,7 +1200,7 @@ class ConfigDialog(QDialog):
             return
         if name_in_use(self.configs, name):
             QMessageBox.warning(
-                self, "Fehler", "Eine Config mit diesem Namen existiert bereits."
+                self, "Fehler", "Eine Mediathek mit diesem Namen existiert bereits."
             )
             return
         folder = self.inp_folder.text().strip()
@@ -1066,7 +1247,7 @@ class EditConfigDialog(QDialog):
         super().__init__(parent)
         self.config = config
         self.configs = configs
-        self.setWindowTitle("Config bearbeiten")
+        self.setWindowTitle("Mediathek bearbeiten")
         self.setMinimumWidth(480)
 
         layout = form_layout(self, 10)
@@ -1129,7 +1310,7 @@ class EditConfigDialog(QDialog):
             return
         if name_in_use(self.configs, name, exclude=self.config):
             QMessageBox.warning(
-                self, "Fehler", "Eine Config mit diesem Namen existiert bereits."
+                self, "Fehler", "Eine Mediathek mit diesem Namen existiert bereits."
             )
             return
         folder = self.inp_folder.text().strip()
@@ -1148,8 +1329,8 @@ class EditConfigDialog(QDialog):
 class FolderPreviewDialog(QDialog):
     """Show the files found in the config folder before they are imported.
 
-    Displays every file as an icon with its name; accepting imports all of
-    them. Used by :class:`mediavault.gui.folder_sync.FolderSync`.
+    Displays every file as a checked icon with its name; accepting imports the
+    files that are still checked. Used by :class:`mediavault.gui.folder_sync.FolderSync`.
     """
 
     THUMB = 96
@@ -1164,11 +1345,12 @@ class FolderPreviewDialog(QDialog):
         layout.setContentsMargins(16, 16, 16, 16)
         layout.setSpacing(10)
 
-        heading = QLabel(f"{len(paths)} neue Bild(er) gefunden")
+        found = plural(len(paths), "neues Bild", "neue Bilder")
+        heading = QLabel(f"{found} gefunden")
         heading.setObjectName("DialogTitle")
         layout.addWidget(heading)
 
-        hint = hint_label("Nur Bilder mit KI-Metadaten werden übernommen.")
+        hint = hint_label("Häkchen = wird importiert. Nur Bilder mit KI-Metadaten werden übernommen.")
         layout.addWidget(hint)
 
         self.list_files = QListWidget()
@@ -1178,7 +1360,9 @@ class FolderPreviewDialog(QDialog):
         self.list_files.setSelectionMode(QListWidget.SelectionMode.NoSelection)
         self.list_files.setWordWrap(True)
         for path in paths:
-            item = QListWidgetItem(QIcon(path), os.path.basename(path))
+            item = QListWidgetItem(os.path.basename(path))
+            item.setData(Qt.ItemDataRole.UserRole, path)
+            item.setCheckState(Qt.CheckState.Checked)
             item.setToolTip(path)
             self.list_files.addItem(item)
         layout.addWidget(self.list_files, 1)
@@ -1186,17 +1370,61 @@ class FolderPreviewDialog(QDialog):
         buttons = QHBoxLayout()
         buttons.addStretch()
         btn_cancel = button("Abbrechen", "ghost", self.reject)
-        btn_import = button(f"{len(paths)} importieren", "primary", self.accept)
+        self.btn_import = button("", "primary", self.accept)
         buttons.addWidget(btn_cancel)
-        buttons.addWidget(btn_import)
+        buttons.addWidget(self.btn_import)
         layout.addLayout(buttons)
+        self._update_count()
+        self.list_files.itemChanged.connect(lambda _item: self._update_count())
+        # One preview per event loop turn, so the dialog opens at once.
+        self._pending = 0
+        self._timer = QTimer(self)
+        self._timer.timeout.connect(self._load_next)
+        self._timer.start(0)
+
+    def selected_paths(self) -> list[str]:
+        """Return the files that are still checked."""
+        items = map(self.list_files.item, range(self.list_files.count()))
+        return [
+            item.data(Qt.ItemDataRole.UserRole)
+            for item in items
+            if item.checkState() == Qt.CheckState.Checked
+        ]
+
+    def _update_count(self) -> None:
+        """Show the number of checked files on the import button."""
+        count = len(self.selected_paths())
+        self.btn_import.setText(f"{count} importieren")
+        self.btn_import.setEnabled(count > 0)
+
+    def _load_next(self) -> None:
+        """Load the next preview, scaled down while decoding."""
+        item = self.list_files.item(self._pending)
+        self._pending += 1
+        if item is None:
+            self._timer.stop()
+            return
+        reader = QImageReader(item.data(Qt.ItemDataRole.UserRole))
+        size = QSize(2 * self.THUMB, 2 * self.THUMB)
+        reader.setScaledSize(
+            reader.size().scaled(size, Qt.AspectRatioMode.KeepAspectRatio)
+        )
+        self.list_files.blockSignals(True)  # an icon is no changed check mark
+        item.setIcon(QIcon(QPixmap.fromImage(reader.read())))
+        self.list_files.blockSignals(False)
 
     def resizeEvent(self, event: QResizeEvent) -> None:
         """Grow the thumbnails with the window height."""
         super().resizeEvent(event)
         thumb = min(2 * self.THUMB, max(self.THUMB, self.height() // 5))
         self.list_files.setIconSize(QSize(thumb, thumb))
-        self.list_files.setGridSize(QSize(thumb + 30, thumb + 44))
+        cell = QSize(thumb + 54, thumb + 44)
+        self.list_files.setGridSize(cell)
+        # Equal items keep their places while the previews are still loading.
+        self.list_files.blockSignals(True)
+        for row in range(self.list_files.count()):
+            self.list_files.item(row).setSizeHint(cell)
+        self.list_files.blockSignals(False)
 
 
 class AnalysisDialog(QDialog):

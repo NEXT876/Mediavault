@@ -15,6 +15,7 @@ import filecmp
 import logging
 import os
 from collections.abc import Callable, Iterable
+from itertools import count
 
 from mediavault.database import MediaDatabase
 from mediavault.importer import content_hash, import_paths
@@ -43,6 +44,8 @@ SORT_MODES = (
     ("score_desc", "Score ↓"),
     ("score_asc", "Score ↑"),
     ("last_watched", "Zuletzt gesehen"),
+    ("long_unseen", "Lange nicht gesehen"),
+    ("newest", "Neu hinzugefügt"),
 )
 
 
@@ -83,7 +86,8 @@ def visible_entries(
 
     Returns:
         A new, sorted list. "last_watched" puts entries that were never watched
-        last; score sorting breaks ties by title.
+        last, "long_unseen" puts them first, "newest" reverses the order of
+        ``entries``; score sorting breaks ties by title.
     """
     only_sorted_out = group_filter == SORTED_OUT
     entries = [entry for entry in entries if entry.sorted_out == only_sorted_out]
@@ -102,6 +106,10 @@ def visible_entries(
             key=lambda entry: (entry.last_watched > 0, entry.last_watched),
             reverse=True,
         )
+    elif sort_mode == "long_unseen":
+        entries.sort(key=lambda entry: entry.last_watched)
+    elif sort_mode == "newest":
+        entries.reverse()
     else:
         entries.sort(key=lambda entry: entry.title.casefold())
     return entries
@@ -165,6 +173,9 @@ def index_files(
     found: dict[MediaType, list[str]],
     mode: str,
     location: LibraryRoot,
+    *,
+    progress: Callable[[int, int], None] | None = None,
+    cancelled: Callable[[], bool] | None = None,
 ) -> ImportResult:
     """Import found files into the database and return the combined counts.
 
@@ -175,11 +186,21 @@ def index_files(
         found: File paths per media type, as returned by :func:`find_unindexed`.
         mode: Config mode; AI configs skip files without AI metadata.
         location: Where the config's media currently lives.
+        progress: Called with ``(number, total)`` before each file.
+        cancelled: See :func:`import_paths`.
 
     Returns:
         Counts summed over all media types.
     """
     total = ImportResult()
+    numbers = count(1)
+    files = sum(map(len, found.values()))
+
+    def step() -> None:
+        """Report the next file."""
+        if progress is not None:
+            progress(next(numbers), files)
+
     for media_type, paths in found.items():
         if not paths:
             continue
@@ -190,6 +211,8 @@ def index_files(
             group="",
             mode=mode,
             root=location.volume,
+            progress=step,
+            cancelled=cancelled,
         )
         total.added += result.added
         total.duplicates += result.duplicates
@@ -205,19 +228,33 @@ def scan(
     *,
     exclude: Iterable[str] = (),
     remove: Callable[[str], None] = os.remove,
+    progress: Callable[[int, int], None] | None = None,
+    cancelled: Callable[[], bool] | None = None,
 ) -> ImportResult:
-    """Drop entries whose file is gone, then index every new file of the folder.
+    """Index every new file of the folder and count entries without a file.
+
+    Entries whose file is missing keep their rating until the user removes them
+    (:func:`drop_vanished`): the file may only be somewhere else for a while.
 
     Does nothing and returns empty counts while the folder is unavailable, e.g.
     because the stick is unplugged. ``exclude`` and ``remove`` are passed to
-    :func:`delete_duplicate_files`.
+    :func:`delete_duplicate_files`, ``progress`` and ``cancelled`` to
+    :func:`index_files`. A cancelled scan deletes no duplicates.
     """
     if not location.available or not os.path.isdir(location.folder):
         return ImportResult()
-    removed = drop_vanished(db, location)
-    result = index_files(db, find_unindexed(db, mode, location), mode, location)
-    result.removed = removed
-    if result.duplicates and mode != MODE_AI:
+    missing = find_vanished(db, location)
+    result = index_files(
+        db,
+        find_unindexed(db, mode, location),
+        mode,
+        location,
+        progress=progress,
+        cancelled=cancelled,
+    )
+    result.missing = len(missing)
+    result.cancelled = cancelled is not None and cancelled()
+    if result.duplicates and mode != MODE_AI and not result.cancelled:
         result.cleaned = len(
             delete_duplicate_files(db, mode, location, exclude=exclude, remove=remove)
         )
@@ -341,21 +378,18 @@ def _is_gone(path: str) -> bool:
     return False
 
 
-def drop_vanished(db: MediaDatabase, location: LibraryRoot) -> int:
-    """Remove entries of the library folder whose file no longer exists.
+def find_vanished(db: MediaDatabase, location: LibraryRoot) -> list[MediaItem]:
+    """Return the entries of the library folder whose file no longer exists.
 
-    Also removes entries an older scan imported from skipped folders (the
+    Removes entries an older scan imported from skipped folders (the
     phone's previews, MEGA's rubbish, a trash folder). Entries outside the folder stay. An
     entry whose file was renamed or moved inside the folder follows its file
     (same content hash), so its rating survives. When
-    every file of the folder is missing, nothing is removed: that looks like a
-    broken mount, not like deleted files, and would lose all ratings.
-
-    Returns:
-        Number of entries removed because their file was missing.
+    every file of the folder is missing, nothing is returned: that looks like a
+    broken mount, not like deleted files.
     """
     if not location.available or not os.path.isdir(location.folder):
-        return 0
+        return []
     folder = os.path.normcase(os.path.abspath(location.folder))
     present, skipped, missing = 0, [], []
     for entry in db.snapshot():
@@ -382,8 +416,20 @@ def drop_vanished(db: MediaDatabase, location: LibraryRoot) -> int:
             location.folder,
         )
         missing = []
-    if skipped or missing:
-        db.delete_multiple(skipped + missing)
+    if skipped:
+        db.delete_multiple(skipped)
+    return missing
+
+
+def drop_vanished(db: MediaDatabase, location: LibraryRoot) -> int:
+    """Remove the entries :func:`find_vanished` reports, with their ratings.
+
+    Returns:
+        Number of entries removed because their file was missing.
+    """
+    missing = find_vanished(db, location)
+    if missing:
+        db.delete_multiple(missing)
     return len(missing)
 
 

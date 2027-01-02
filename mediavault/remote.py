@@ -10,6 +10,7 @@ import contextlib
 import http.client
 import os
 import re
+import urllib.error
 import urllib.parse
 import urllib.request
 from collections.abc import Callable
@@ -122,6 +123,20 @@ def fetch_preview(
         return None
 
 
+def _reason(exc: Exception) -> str:
+    """Describe a failed download for the user."""
+    if isinstance(exc, PluginError):
+        return str(exc)
+    if isinstance(exc, urllib.error.HTTPError):
+        return f"Der Server meldet Fehler {exc.code}"
+    cause = getattr(exc, "reason", exc)
+    if isinstance(cause, TimeoutError):
+        return "Zeitüberschreitung"
+    if isinstance(exc, urllib.error.URLError):
+        return "Keine Verbindung zum Server"
+    return f"Laden oder Speichern fehlgeschlagen ({type(exc).__name__})"
+
+
 def download_and_import(
     db: MediaDatabase,
     posts: list[RemotePost],
@@ -133,6 +148,7 @@ def download_and_import(
     root: str = "",
     opener: Callable[..., Any] = urllib.request.urlopen,
     progress: Callable[[int, int], None] | None = None,
+    cancelled: Callable[[], bool] | None = None,
 ) -> DownloadResult:
     """Download the selected posts and import them into ``db``.
 
@@ -152,17 +168,20 @@ def download_and_import(
         root: Volume root of a stick library, so stored paths stay relative.
         opener: URL opener, replaceable in tests.
         progress: Called with ``(finished, total)`` after each file.
+        cancelled: Stops the run before the next file when it returns True.
     """
     result = DownloadResult()
     destination = download_dir(folder, key)
     targets = [post for post in posts if post.id in selected_ids]
     for number, post in enumerate(targets, 1):
+        if cancelled is not None and cancelled():
+            break
         try:
             path = download_post(post, destination, key, opener=opener)
         except (*_NET_ERRORS, PluginError) as exc:
             # One broken download must not abort the rest of the run.
-            detail = str(exc) if isinstance(exc, PluginError) else type(exc).__name__
-            result.failed.append(f"Post {post.id}: {detail}")
+            result.failed.append(f"Post {post.id}: {_reason(exc)}")
+            result.failed_ids.add(post.id)
         else:
             imported = import_paths(
                 db,

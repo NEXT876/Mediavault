@@ -37,6 +37,8 @@ from mediavault.models import MediaItem
 CARD_WIDTH = 200
 CARD_HEIGHT = 270
 IMAGE_SIZE = 176
+BADGE_GAP = 4  # between score and group
+SMART_ALIGN = "padding-top: 0; padding-bottom: 7px;"  # for buttons with a ⚖
 IMAGE_RADIUS = 10
 DETAIL_IMAGE_SIZE = 320  # long edge of the previews the grid keeps in memory
 DETAIL_IMAGE_MIN = 160
@@ -61,6 +63,8 @@ def button(
         cursor: True for a pointing-hand cursor.
     """
     btn = QPushButton(text)
+    # Enter in a text field must press the main button, not the first one.
+    btn.setDefault(variant == "primary")
     btn.setProperty("variant", variant)
     btn.setFocusPolicy(Qt.FocusPolicy.TabFocus)
     if tooltip:
@@ -85,6 +89,11 @@ def field_label(text: str) -> QLabel:
     label = QLabel(text)
     label.setObjectName("FieldLabel")
     return label
+
+
+def plural(number: int, one: str, many: str) -> str:
+    """Return ``number`` with the matching word, e.g. "1 Bild" or "3 Bilder"."""
+    return f"{number} {one if number == 1 else many}"
 
 
 def form_layout(dialog: QDialog, spacing: int) -> QVBoxLayout:
@@ -261,7 +270,7 @@ class MediaCard(QFrame):
         layout.addWidget(self.title_lbl)
 
         bottom = QHBoxLayout()
-        bottom.setSpacing(6)
+        bottom.setSpacing(BADGE_GAP)
 
         self.score_lbl = QLabel()
         self.score_lbl.setObjectName("ScoreBadge")
@@ -314,12 +323,15 @@ class MediaCard(QFrame):
         self.score_lbl.setProperty("tier", score_tier(entry.score))
         repolish(self.score_lbl)
         group_text = entry.group or "Ohne Gruppe"
+        self.group_lbl.ensurePolished()
+        room = IMAGE_SIZE - self.score_lbl.sizeHint().width() - BADGE_GAP
         self.group_lbl.setText(
             self.group_lbl.fontMetrics().elidedText(
-                group_text, Qt.TextElideMode.ElideRight, 82
+                group_text, Qt.TextElideMode.ElideRight, room
             )
         )
         self.group_lbl.setToolTip(group_text)
+        self.setAccessibleName(f"{entry.title}, Score {entry.score}, {group_text}")
 
     def set_pixmap(self, pixmap: QPixmap | None) -> None:
         """Show a preview, or the "Kein Vorschaubild" placeholder when there is none."""

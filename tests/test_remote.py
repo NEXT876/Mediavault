@@ -211,7 +211,7 @@ def test_download_and_import_reports_progress_and_keeps_going(tmp_path):
     )
     assert events == [(1, 2), (2, 2)]
     assert result.imported == 1
-    assert result.failed == ["Post 2: OSError"]
+    assert result.failed == ["Post 2: Laden oder Speichern fehlgeschlagen (OSError)"]
 
 
 def test_fetch_preview_returns_bytes_or_none():

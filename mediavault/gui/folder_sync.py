@@ -15,10 +15,16 @@ from PyQt6.QtWidgets import QMessageBox, QWidget
 from mediavault import library
 from mediavault.database import MediaDatabase
 from mediavault.gui.dialogs import FolderPreviewDialog
+from mediavault.gui.widgets import plural
 from mediavault.gui.worker import Worker, run_with_progress
 from mediavault.models import LibraryRoot
 
 _TITLE = "Ordner synchronisieren"
+
+
+def _failed(what: str, worker: Worker) -> str:
+    """Return the error text with the technical reason on its own line."""
+    return f"{what}.\n\nTechnischer Grund: {worker.error}"
 
 
 class FolderSync(QObject):
@@ -60,7 +66,7 @@ class FolderSync(QObject):
         """
         if not location.folder:
             QMessageBox.information(
-                self._parent, _TITLE, "Für diese Config ist kein Ordner hinterlegt."
+                self._parent, _TITLE, "Für diese Mediathek ist kein Ordner hinterlegt."
             )
             return
         if not os.path.isdir(location.folder):
@@ -86,7 +92,11 @@ class FolderSync(QObject):
         """Show the found files that still exist; import them after confirmation."""
         self.running_changed.emit(False)
         if worker.error is not None:
-            QMessageBox.warning(self._parent, _TITLE, str(worker.error))
+            QMessageBox.warning(
+                self._parent,
+                _TITLE,
+                _failed("Der Ordner konnte nicht durchsucht werden", worker),
+            )
             return
         found = {
             media_type: [path for path in paths if os.path.isfile(path)]
@@ -104,9 +114,16 @@ class FolderSync(QObject):
         dlg.deleteLater()
         if not accepted:
             return
+        # Unchecked files are offered again by the next sync.
+        chosen = set(dlg.selected_paths())
+        paths = [path for path in paths if path in chosen]
+        found = {
+            media_type: [path for path in type_paths if path in chosen]
+            for media_type, type_paths in found.items()
+        }
         run_with_progress(
             self._parent,
-            f"Importiere {len(paths)} Bild(er) …",
+            f"Importiere {plural(len(paths), 'Bild', 'Bilder')} …",
             library.index_files,
             lambda importer: self._report(importer, db, paths, location),
             db=db,
@@ -124,12 +141,15 @@ class FolderSync(QObject):
     ) -> None:
         """Remember rejected files and summarize the finished import."""
         if worker.error is not None:
-            QMessageBox.warning(self._parent, _TITLE, str(worker.error))
+            QMessageBox.warning(
+                self._parent, _TITLE, _failed("Der Import ist fehlgeschlagen", worker)
+            )
             return
         result = worker.result
         self._ignored |= library.not_indexed(db, paths, location)
         self.synced.emit(result.added > 0)
-        summary = f"{result.added} importiert, {result.duplicates} Duplikate"
+        duplicates = plural(result.duplicates, "Duplikat", "Duplikate")
+        summary = f"{result.added} importiert, {duplicates} übersprungen"
         if result.skipped_no_ai:
-            summary += f", {result.skipped_no_ai} ohne KI-Metadaten übersprungen"
+            summary += f", {result.skipped_no_ai} ohne KI-Metadaten"
         QMessageBox.information(self._parent, _TITLE, summary)

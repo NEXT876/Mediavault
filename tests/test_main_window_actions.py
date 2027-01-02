@@ -8,7 +8,12 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 from types import SimpleNamespace  # noqa: E402
 
 import pytest  # noqa: E402
-from PyQt6.QtWidgets import QApplication, QProgressDialog, QWidget  # noqa: E402
+from PyQt6.QtWidgets import (  # noqa: E402
+    QApplication,
+    QProgressDialog,
+    QPushButton,
+    QWidget,
+)
 
 from mediavault.database import MediaDatabase  # noqa: E402
 from mediavault.gui import main_window  # noqa: E402
@@ -57,17 +62,14 @@ class _Importer(QWidget):
 
 
 def test_batch_import_copies_in_the_background_into_the_starting_library(
-    app, tmp_path, monkeypatch
+    app, tmp_path
 ):
     source = tmp_path / "a.png"
     source.write_bytes(b"x")
-    monkeypatch.setattr(
-        main_window.file_dialogs, "pick_files", lambda *_: ([str(source)], "")
-    )
     db = MediaDatabase(str(tmp_path / "db.json"))
     window = _Importer(db, str(tmp_path / "lib"))
 
-    window._batch_import(MediaType.IMAGE)
+    window._batch_import(MediaType.IMAGE, [str(source)])
     window.db = None  # another library by the time the copy is done
     window.location = LibraryRoot(folder=str(tmp_path / "other"))
     assert window.refreshed == 0
@@ -140,3 +142,28 @@ def test_random_skips_sorted_out_entries(monkeypatch):
     MainWindow._pick_and_open(window, [MediaItem("Low", score=20), keep], True)
 
     assert pools == [[keep]]
+
+
+def test_cancel_keeps_the_busy_dialog_until_the_call_returned(app):
+    window = QWidget()
+    window.show()
+    done = []
+
+    def work(cancelled):
+        while not cancelled():
+            time.sleep(0.005)
+        time.sleep(0.2)
+        return "partial"
+
+    run_with_progress(
+        window, "x", work, lambda worker: done.append(worker.result), cancellable=True
+    )
+    dialog = window.findChild(QProgressDialog)
+    dialog.reject()  # Esc
+    app.processEvents()
+    assert dialog.isVisible() and not done
+    dialog.findChild(QPushButton).click()
+    app.processEvents()
+    assert dialog.isVisible() and not done
+    _wait(app, window)
+    assert done == ["partial"]

@@ -115,11 +115,18 @@ def test_set_plugins_keeps_section_hidden_in_ai_mode(sidebar):
     assert sidebar._online_section.isHidden()
 
 
-def test_theme_button_shows_the_active_theme(sidebar):
+def test_theme_menu_marks_the_active_theme_and_requests_any(sidebar):
     sidebar.set_theme("neon", "dark")
 
     assert sidebar._btn_theme.text() == "✦"
-    assert sidebar._btn_theme.toolTip() == "Neon-Theme – klicken für Dunkles Theme"
+    assert sidebar._btn_theme.toolTip() == "Neon-Theme – klicken zum Wechseln"
+
+    asked = []
+    sidebar.theme_requested.connect(asked.append)
+    actions = sidebar.theme_menu().actions()
+    assert [a.isChecked() for a in actions] == [False, False, True]
+    actions[1].trigger()
+    assert asked == ["light"]
 
 
 @pytest.mark.parametrize("ai", [False, True])

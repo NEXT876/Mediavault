@@ -14,6 +14,7 @@ import logging
 import math
 import os
 import time
+from collections import Counter
 from collections.abc import Callable, Mapping
 from contextlib import suppress
 from typing import Any
@@ -153,7 +154,10 @@ def apply_event(entry: MediaItem, event: dict[str, Any]) -> None:
 
 
 def apply_changes(
-    db: MediaDatabase, location: LibraryRoot, applied: list[str]
+    db: MediaDatabase,
+    location: LibraryRoot,
+    applied: list[str],
+    counts: Counter[str] | None = None,
 ) -> list[str]:
     """Apply the phone's change files that are not in ``applied`` yet.
 
@@ -164,6 +168,7 @@ def apply_changes(
         db: Database whose entries are changed (not saved here).
         location: Library the phone data folder lives in.
         applied: Names of change files that were applied before.
+        counts: Gets the number of applied events added by kind (rate, set, view).
 
     Returns:
         Names of the change files that were applied now.
@@ -202,6 +207,8 @@ def apply_changes(
             logger.info("Phone change for unknown path dropped: %s", path)
         else:
             apply_event(entry, event)
+            if counts is not None:
+                counts[event["kind"]] += 1
     return done
 
 
@@ -304,6 +311,7 @@ def sync(
     location: LibraryRoot,
     theme: str,
     wheel: Mapping[str, list[str]],
+    counts: Counter[str] | None = None,
 ) -> int:
     """Import the phone's changes and refresh the export.
 
@@ -312,6 +320,8 @@ def sync(
     next sync does not apply them twice, even after a restart; only a hard crash
     right after the save can still do that.
     Never raises: the app must start even when the folder is unwritable.
+
+    ``counts`` gets the number of applied events added by kind.
 
     Returns:
         Number of change files applied; 0 for an unavailable location, a
@@ -340,7 +350,7 @@ def sync(
         if db.filepath not in _pending:
             _pending[db.filepath] = _read_pending(pending_file)
         pending = _pending[db.filepath]
-        new = [] if broken else apply_changes(db, location, applied + pending)
+        new = [] if broken else apply_changes(db, location, applied + pending, counts)
         pending += new
         if pending:
             db.save()

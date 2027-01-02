@@ -15,16 +15,18 @@ class ImportResult:
             metadata.
         failed: Files that passed every check but could not be copied into the
             library folder.
-        removed: Entries dropped by a folder scan because their file is gone.
+        missing: Entries whose file a folder scan did not find; they stay stored.
         cleaned: Duplicate files a folder scan deleted from the library folder.
+        cancelled: True when the user stopped the folder scan.
     """
 
     added: int = 0
     duplicates: int = 0
     skipped_no_ai: int = 0
     failed: int = 0
-    removed: int = 0
+    missing: int = 0
     cleaned: int = 0
+    cancelled: bool = False
 
 
 @dataclass
@@ -49,8 +51,10 @@ class DownloadResult:
         imported: Entries added to the database.
         duplicates: Downloaded files that were already in the database.
         failed: One message per post that could not be downloaded.
+        failed_ids: IDs of those posts, for a retry.
     """
 
     imported: int = 0
     duplicates: int = 0
     failed: list[str] = field(default_factory=list)
+    failed_ids: set[str] = field(default_factory=set)

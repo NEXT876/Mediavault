@@ -11,7 +11,14 @@ import tempfile
 from importlib import metadata
 from pathlib import Path
 
-from PyQt6.QtCore import QCoreApplication, QLockFile, Qt, QTimer
+from PyQt6.QtCore import (
+    QCoreApplication,
+    QLibraryInfo,
+    QLockFile,
+    Qt,
+    QTimer,
+    QTranslator,
+)
 from PyQt6.QtGui import (
     QColor,
     QFont,
@@ -212,6 +219,13 @@ def acquire_instance_lock(folder: str) -> QLockFile | None:
     return None
 
 
+def install_german(app: QApplication) -> bool:
+    """Translate Qt's own texts (Yes, Cancel, file dialogs); return True if found."""
+    translator = QTranslator(app)
+    folder = QLibraryInfo.path(QLibraryInfo.LibraryPath.TranslationsPath)
+    return translator.load("qtbase_de", folder) and app.installTranslator(translator)
+
+
 def main() -> None:
     """Start the Qt application with the stored theme and a splash screen.
 
@@ -240,6 +254,7 @@ def main() -> None:
 
     app = QApplication(sys.argv)
     app.setStyle("Fusion")
+    install_german(app)
     load_bundled_fonts()
     icon_file = asset_path("icon.png")
     if icon_file.is_file():

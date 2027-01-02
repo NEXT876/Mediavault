@@ -12,7 +12,7 @@ from weakref import WeakKeyDictionary
 
 from PyQt6.QtCore import Qt, QThread, pyqtSignal
 from PyQt6.QtGui import QCloseEvent
-from PyQt6.QtWidgets import QProgressDialog, QWidget
+from PyQt6.QtWidgets import QProgressDialog, QPushButton, QWidget
 
 
 class Worker(QThread):
@@ -37,6 +37,7 @@ class Worker(QThread):
         parent: QWidget,
         fn: Callable[..., Any],
         report: bool = False,
+        cancellable: bool = False,
         **kwargs: Any,
     ) -> None:
         """Prepare the call; nothing runs until :meth:`start`.
@@ -44,12 +45,16 @@ class Worker(QThread):
         Args:
             parent: Owner widget, keeps the thread alive.
             fn: Blocking function to call.
+            report: Pass ``report``, see :func:`run_with_progress`.
+            cancellable: Pass ``cancelled``, a function that returns True after
+                :meth:`requestInterruption`.
             **kwargs: Keyword arguments passed to ``fn``.
         """
         super().__init__(parent)
         self._fn = fn
         self._kwargs = kwargs
         self._report = report
+        self._cancellable = cancellable
         self.result: Any = None
         self.error: Exception | None = None
 
@@ -57,6 +62,8 @@ class Worker(QThread):
         """Run the call and store its outcome for the GUI thread."""
         try:
             extra = {"report": self.progress.emit} if self._report else {}
+            if self._cancellable:
+                extra["cancelled"] = self.isInterruptionRequested
             self.result = self._fn(**self._kwargs, **extra)
         except Exception as exc:  # noqa: BLE001 - reported in the GUI thread
             self.error = exc
@@ -87,6 +94,11 @@ class _BusyDialog(QProgressDialog):
             return
         super().closeEvent(event)
 
+    def reject(self) -> None:
+        """Ignore Esc, which would hide the dialog while the worker still runs."""
+        if self._closable:
+            super().reject()
+
 
 def run_with_progress(
     parent: QWidget,
@@ -95,11 +107,12 @@ def run_with_progress(
     on_done: Callable[[Worker], None],
     *,
     report: bool = False,
+    cancellable: bool = False,
     **kwargs: Any,
 ) -> None:
     """Run ``fn`` in the background behind a modal busy dialog.
 
-    The dialog has no cancel button and blocks its parent window until the call
+    The dialog blocks its parent window until the call
     finished. ``on_done`` receives the finished worker after the dialog closed;
     it must check ``worker.error`` before using ``worker.result``. The worker is
     deleted afterwards.
@@ -111,17 +124,26 @@ def run_with_progress(
         on_done: Callback on the GUI thread.
         report: Show a progress bar instead of the busy indicator; ``fn`` then
             receives ``report(percent, text)`` as an extra argument.
+        cancellable: Show a cancel button; ``fn`` then receives ``cancelled()``,
+            which it must check, and the dialog stays until ``fn`` returns.
         **kwargs: Keyword arguments passed to ``fn``.
     """
     progress = _BusyDialog(text, "", 0, 100 if report else 0, parent)
-    progress.setCancelButton(None)
+    cancel = QPushButton("Abbrechen") if cancellable else None
+    progress.setCancelButton(cancel)
     progress.setWindowFlag(Qt.WindowType.WindowCloseButtonHint, False)
     progress.setWindowModality(Qt.WindowModality.WindowModal)
     progress.setMinimumDuration(0)
     # A call may report 100 % long before it returns; the dialog must stay.
     progress.setAutoReset(False)
     progress.setAutoClose(False)
-    worker = Worker(parent, fn, report=report, **kwargs)
+    worker = Worker(parent, fn, report=report, cancellable=cancellable, **kwargs)
+    if cancel is not None:
+        # Qt would hide the dialog at once; it must stay until the call returned.
+        progress.canceled.disconnect()
+        progress.canceled.connect(worker.requestInterruption)
+        progress.canceled.connect(lambda: cancel.setText("Wird abgebrochen …"))
+        progress.canceled.connect(lambda: cancel.setEnabled(False))
     if report:
         worker.progress.connect(
             lambda percent, info: (

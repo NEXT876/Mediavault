@@ -77,7 +77,7 @@ class StickDialog(QDialog):
 
         intro = hint_label(
             "Stick einstecken, hier den Medien-Ordner wählen und dann entweder "
-            "eine neue Config anlegen oder die aktive Config auf diesen Ordner "
+            "eine neue Mediathek anlegen oder die geöffnete auf diesen Ordner "
             "umstellen. Alles, was du danach von Hand hinzufügst, kopiert die App "
             "in genau diesen Ordner.",
             "MutedLabel",
@@ -101,11 +101,11 @@ class StickDialog(QDialog):
         layout.addWidget(self.lbl_folder)
 
         layout.addSpacing(6)
-        layout.addWidget(field_label("Neue Config"))
+        layout.addWidget(field_label("Neue Mediathek"))
         name_row = QHBoxLayout()
         name_row.setSpacing(8)
         self.inp_name = QLineEdit()
-        self.inp_name.setPlaceholderText("Name der neuen Config")
+        self.inp_name.setPlaceholderText("Name der neuen Mediathek")
         name_row.addWidget(self.inp_name, 1)
         self.combo_mode = QComboBox()
         self.combo_mode.addItem("Normale Medien", MODE_NORMAL)
@@ -117,12 +117,12 @@ class StickDialog(QDialog):
         buttons.setSpacing(8)
         btn_cancel = button("Abbrechen", "ghost", self.reject)
         self.btn_assign = button(
-            "Aktiver Config zuweisen",
+            "Geöffnete umstellen",
             "secondary",
             self._assign_to_current,
         )
         self.btn_assign.setEnabled(False)
-        self.btn_create = button("Neue Config anlegen", "primary", self._create_new)
+        self.btn_create = button("Neue Mediathek anlegen", "primary", self._create_new)
         self.btn_create.setEnabled(False)
         buttons.addWidget(btn_cancel)
         buttons.addStretch()
@@ -143,7 +143,7 @@ class StickDialog(QDialog):
             if info is not None:
                 owners = (c.name for c in self.configs if c.volume_uuid == info.uuid)
                 owner = next(owners, "")
-                state = f"Config \u201e{owner}\u201c" if owner else "noch nicht zugeordnet"
+                state = f"Mediathek \u201e{owner}\u201c" if owner else "noch nicht zugeordnet"
                 text = f"↯ {info.label or root} · {root} · {state}"
                 if self.config.volume_uuid and info.uuid == self.config.volume_uuid:
                     preselect = index
@@ -274,7 +274,7 @@ class StickDialog(QDialog):
             return
         if any(item.name.casefold() == name.casefold() for item in self.configs):
             QMessageBox.warning(
-                self, "Fehler", "Eine Config mit diesem Namen existiert bereits."
+                self, "Fehler", "Eine Mediathek mit diesem Namen existiert bereits."
             )
             return
         if not self._volume_uuid:

@@ -32,7 +32,7 @@ _NEON_GRADIENT = (
     "qlineargradient(x1:0, y1:0, x2:1, y2:1, stop:0 %s, stop:0.5 %s, stop:1 %s)"
 )
 
-# Names in the order the sidebar button cycles through them, with their labels.
+# Names in the order of the sidebar's theme menu, with their labels.
 THEME_LABELS = {"dark": "Dunkles Theme", "light": "Helles Theme", "neon": "Neon-Theme"}
 
 # Type scale: modular scale "major second" (ratio 1.125) on a 16 px body
@@ -53,6 +53,8 @@ PALETTES: dict[str, dict[str, str]] = {
         "input_bg": "#252a32",
         "border": "#373e4c",
         "border_strong": "#485163",
+        # Edge of input fields: 3:1 against the field and the page around it.
+        "field_border": "#747f93",
         "text": "#e6e8ec",
         "text_muted": "#98a2b3",
         "primary": "#4f8cff",
@@ -86,6 +88,7 @@ PALETTES: dict[str, dict[str, str]] = {
         "input_bg": "#ffffff",
         "border": "#d7dde7",
         "border_strong": "#b9c3d3",
+        "field_border": "#7f899a",
         "text": "#1b1f24",
         "text_muted": "#5b6472",
         "primary": "#2563eb",
@@ -119,6 +122,7 @@ PALETTES: dict[str, dict[str, str]] = {
         "input_bg": "#101018",
         "border": "#26263a",
         "border_strong": "#3a3757",
+        "field_border": "#65628c",
         "text": "#ecebf5",
         "text_muted": "#8b8aa3",
         "primary": "#c084fc",
@@ -177,10 +181,10 @@ QPushButton#SectionToggle {
 QPushButton#SectionToggle:hover { color: $text; }
 QLabel#PageTitle { font-size: $fs_title; font-weight: 600; }
 QLabel#DialogTitle { font-size: $fs_heading; font-weight: 600; }
-QLabel#MutedLabel, QLabel#CardGroup { color: $text_muted; }
+QLabel#MutedLabel { color: $text_muted; }
 QLabel#FieldLabel { color: $text_muted; font-size: $fs_caption; font-weight: 600; }
 QLabel#SelectionCount { font-weight: 600; }
-QLabel#HintLabel { color: $text_muted; font-size: $fs_caption; }
+QLabel#HintLabel, QLabel#CardGroup { color: $text_muted; font-size: $fs_caption; }
 
 QWidget#ActionBar {
     background-color: $surface;
@@ -262,7 +266,7 @@ QPushButton[nav="true"]:checked {
 
 QLineEdit, QTextEdit, QPlainTextEdit, QComboBox, QSpinBox {
     background-color: $input_bg;
-    border: 1px solid $border;
+    border: 1px solid $field_border;
     border-radius: 8px;
     padding: 6px 9px;
     selection-background-color: $primary;
@@ -273,6 +277,9 @@ QSpinBox:focus {
     border-color: $accent;
 }
 QComboBox { padding-right: 24px; }
+/* Without this, Fusion paints a square grey corner over the rounded edge. */
+QComboBox::drop-down { border: none; background: transparent; width: 24px; }
+QComboBox::down-arrow { image: url("$arrow_icon"); width: 10px; height: 10px; }
 QComboBox QAbstractItemView {
     background-color: $surface;
     border: 1px solid $border;
@@ -284,15 +291,15 @@ QComboBox QAbstractItemView {
 }
 
 QCheckBox { spacing: 8px; background: transparent; }
-QCheckBox::indicator {
+QCheckBox::indicator, QListView::indicator {
     width: 16px;
     height: 16px;
-    border: 1px solid $border_strong;
+    border: 1px solid $field_border;
     border-radius: 4px;
     background-color: $input_bg;
 }
 QCheckBox::indicator:hover { border-color: $primary; }
-QCheckBox::indicator:checked {
+QCheckBox::indicator:checked, QListView::indicator:checked {
     background-color: $accent;
     border-color: $primary;
     image: url("$check_icon");
@@ -420,8 +427,12 @@ def build_stylesheet(name: str) -> str:
     colors = PALETTES.get(name, PALETTES["dark"])
     # The tick must contrast with the filled box: dark only on the neon gradient.
     tick = "check_dark.png" if colors is PALETTES["neon"] else "check.png"
-    icon = (Path(__file__).resolve().parent.parent / "assets" / tick).as_posix()
-    return _STYLESHEET.substitute({**TYPE_SCALE, **colors, "check_icon": icon})
+    assets = Path(__file__).resolve().parent.parent / "assets"
+    icons = {
+        "check_icon": (assets / tick).as_posix(),
+        "arrow_icon": (assets / "arrow.png").as_posix(),
+    }
+    return _STYLESHEET.substitute({**TYPE_SCALE, **colors, **icons})
 
 
 def build_qpalette(name: str) -> QPalette:

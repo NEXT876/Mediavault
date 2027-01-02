@@ -1,5 +1,6 @@
 import json
 import os
+from collections import Counter
 
 import pytest
 
@@ -238,7 +239,9 @@ def test_sync_saves_exports_and_deletes_once(tmp_path):
     change = tmp_path / "lib" / phone.DATA_DIR / phone.CHANGES_DIR / "1-aaaaaaaa.json"
     content = change.read_text(encoding="utf-8")
 
-    assert phone.sync(db, loc, "dark", {"W": ["x"]}) == 1
+    counts = Counter()
+    assert phone.sync(db, loc, "dark", {"W": ["x"]}, counts) == 1
+    assert counts == {"set": 1}
 
     assert not change.exists()
     assert (

@@ -18,12 +18,13 @@ Qt-free core modules and the dialogs.
 
 import logging
 import os
+from collections import Counter
 from collections.abc import Callable
 from datetime import datetime
 from functools import partial
 from typing import Any
 
-from PyQt6.QtCore import QEvent, QFile, QSettings, Qt, QTimer
+from PyQt6.QtCore import QEvent, QFile, QPoint, QSettings, Qt, QTimer
 from PyQt6.QtGui import QCloseEvent, QKeyEvent, QKeySequence, QShortcut
 from PyQt6.QtWidgets import (
     QApplication,
@@ -33,6 +34,7 @@ from PyQt6.QtWidgets import (
     QLabel,
     QLineEdit,
     QMainWindow,
+    QMenu,
     QMessageBox,
     QSizePolicy,
     QStackedWidget,
@@ -58,18 +60,20 @@ from mediavault.gui.dialogs import (
 )
 from mediavault.gui.downloads import DownloadJob, DownloadsPage
 from mediavault.gui.folder_sync import FolderSync
+from mediavault.gui.notice import NoticeBar
 from mediavault.gui.plugin_import import PluginImport, apply_imported
 from mediavault.gui.sidebar import DOWNLOADS, WHEEL, Sidebar
 from mediavault.gui.stick_banner import StickBanner
 from mediavault.gui.stick_dialog import StickDialog
 from mediavault.gui.theme import APPLICATION, ORGANIZATION, ThemeManager
 from mediavault.gui.thumbnails import cache_path, thumbnail_file
-from mediavault.gui.widgets import button
+from mediavault.gui.widgets import button, plural
 from mediavault.gui.worker import Worker, has_active_workers, run_with_progress
 from mediavault.importer import find_duplicate, import_paths
 from mediavault.library import ALL_GROUPS, SORT_MODES, SORTED_OUT
 from mediavault.models import ImportResult, LibraryRoot, MediaItem, MediaType
 from mediavault.plugins import discover_plugins, migrate_settings
+from mediavault.scanner import DATA_DIR
 from mediavault.transfer import copy_into_folder
 
 logger = logging.getLogger(__name__)
@@ -99,7 +103,8 @@ SHORTCUTS = (
     ("Strg+Enter", "Glücksrad drehen"),
     ("", ""),
     ("← / →", "Detailansicht: vorheriger / nächster Eintrag"),
-    ("1 – 5", "Detailansicht: bewerten"),
+    ("1 – 5 / Strg+Z", "Detailansicht: bewerten / zurücknehmen"),
+    ("R", "Detailansicht nach einem Zufall: nochmal ziehen"),
     ("E", "Detailansicht: bearbeiten"),
     ("V", "Detailansicht: Video-Editor öffnen (mit Umschalt: anderen wählen)"),
 )
@@ -130,6 +135,51 @@ def _copy_into_library(path: str, folder: str) -> str | None:
     return result.copied[0] if result.copied else None
 
 
+def _sync_summary(
+    result: ImportResult, plan: cloud_sync.Preview | None, from_phone: Counter[str]
+) -> str:
+    """Return one line for each thing a folder sync changed, "" for nothing.
+
+    The app's own files in the cloud plan are left out: what they carry is
+    already told by the line about the phone.
+
+    Args:
+        result: What the folder scan found.
+        plan: What the cloud sync did, None without one.
+        from_phone: Applied phone events by kind (rate, set, view).
+    """
+    media = [n for n in (plan.names if plan else ()) if f": {DATA_DIR}/" not in n]
+    deleted = sum(name.startswith("löschen") for name in media)
+    ratings, views = from_phone["rate"] + from_phone["set"], from_phone["view"]
+    lines = [
+        (ratings, "Bewertung vom Handy übernommen", "Bewertungen vom Handy übernommen"),
+        (views, "Aufruf vom Handy übernommen", "Aufrufe vom Handy übernommen"),
+        (
+            len(media) - deleted,
+            "Datei mit der Cloud abgeglichen",
+            "Dateien mit der Cloud abgeglichen",
+        ),
+        (
+            deleted,
+            "Datei beim Cloud-Abgleich gelöscht",
+            "Dateien beim Cloud-Abgleich gelöscht",
+        ),
+        (result.added, "neue Datei aufgenommen", "neue Dateien aufgenommen"),
+        (
+            result.cleaned,
+            "doppelte Datei in den Papierkorb verschoben",
+            "doppelte Dateien in den Papierkorb verschoben",
+        ),
+        (
+            result.missing,
+            "Datei nicht gefunden (Eintrag bleibt)",
+            "Dateien nicht gefunden (Einträge bleiben)",
+        ),
+    ]
+    shown = [plural(number, one, many) for number, one, many in lines if number]
+    return "\n".join(shown)
+
+
 class MainWindow(QMainWindow):
     """Main window with sidebar, filter bar, card grid and batch actions.
 
@@ -158,6 +208,8 @@ class MainWindow(QMainWindow):
         self._databases: dict[str, MediaDatabase] = {}
         self._scanning_dbs: set[MediaDatabase] = set()
         self._cloud_plan: cloud_sync.Preview | None = None
+        # Groups left out in the last group random, per database.
+        self._group_unchecked: dict[str, set[str]] = {}
         # Last resolved media location, used to notice a plugged or pulled volume.
         self._location = LibraryRoot()
 
@@ -216,7 +268,7 @@ class MainWindow(QMainWindow):
         self.sidebar.plugin_requested.connect(self._start_plugin_import)
         self.sidebar.wheel_requested.connect(self._show_wheel)
         self.sidebar.config_requested.connect(self._switch_config)
-        self.sidebar.theme_requested.connect(self._toggle_theme)
+        self.sidebar.theme_requested.connect(self._set_theme)
         self.sidebar.new_requested.connect(self._create_new)
         main_layout.addWidget(self.sidebar)
 
@@ -228,6 +280,8 @@ class MainWindow(QMainWindow):
         self.stick_banner = StickBanner()
         self.stick_banner.setup_requested.connect(self._open_stick)
         content_layout.addWidget(self.stick_banner)
+        self.notice = NoticeBar()
+        content_layout.addWidget(self.notice)
         content_layout.addLayout(self._build_top_bar())
         self.action_bar = self._build_action_bar()
         content_layout.addWidget(self.action_bar)
@@ -265,6 +319,7 @@ class MainWindow(QMainWindow):
         self.wheel_page = WheelPage(
             self.theme.palette(), lambda: self.db.get_all_groups()
         )
+        self.wheel_page.group_random_requested.connect(self._random_from_group)
         self.theme.theme_changed.connect(
             lambda _name: self.wheel_page.apply_theme(self.theme.palette())
         )
@@ -285,33 +340,39 @@ class MainWindow(QMainWindow):
         self.lbl_view_title = QLabel(PAGE_TITLES[MediaType.IMAGE])
         self.lbl_view_title.setObjectName("PageTitle")
         top_bar.addWidget(self.lbl_view_title)
+        self.lbl_count = QLabel()
+        self.lbl_count.setObjectName("MutedLabel")
+        top_bar.addWidget(self.lbl_count)
         top_bar.addStretch()
 
         self.inp_search = QLineEdit()
         self.inp_search.setClearButtonEnabled(True)
-        self.inp_search.setFixedWidth(240)
+        self.inp_search.setMinimumWidth(120)
+        self.inp_search.setMaximumWidth(240)
+        self.inp_search.setPlaceholderText("Suchen …")
+        self.inp_search.setAccessibleName("Suchen")
         self.inp_search.textChanged.connect(self._schedule_search_refresh)
         self.inp_search.returnPressed.connect(self._flush_search)
-        lbl_group = QLabel("Gruppe")
-        lbl_group.setObjectName("MutedLabel")
         self.combo_group = QComboBox()
-        self.combo_group.setMinimumWidth(140)
+        self.combo_group.setMinimumWidth(110)
+        self.combo_group.setAccessibleName("Gruppe")
         self.combo_group.currentTextChanged.connect(self.refresh_data)
         self.combo_sort = QComboBox()
-        self.combo_sort.setMinimumWidth(160)
+        self.combo_sort.setMinimumWidth(110)
+        self.combo_sort.setAccessibleName("Sortierung")
         for sort_key, sort_label in SORT_MODES:
             self.combo_sort.addItem(sort_label, sort_key)
         self.combo_sort.currentIndexChanged.connect(self.refresh_data)
 
         # Only meaningful for the grid; hidden on the downloads page.
-        self._library_controls = (
+        controls = (
             self.inp_search,
-            lbl_group,
             self.combo_group,
             self.combo_sort,
         )
-        for widget in self._library_controls:
+        for widget in controls:
             top_bar.addWidget(widget)
+        self._library_controls = (self.lbl_count, *controls)
         return top_bar
 
     def _build_action_bar(self) -> QWidget:
@@ -323,32 +384,32 @@ class MainWindow(QMainWindow):
         layout.setSpacing(8)
 
         self.btn_sel_all = button(
-            "Alle auswählen", "ghost", lambda: self.grid.select_all()
+            "Alle", "ghost", lambda: self.grid.select_all(), tooltip="Strg+A"
         )
         self.btn_sel_none = button(
-            "Auswahl aufheben", "ghost", lambda: self.grid.clear_selection()
+            "Keine", "ghost", lambda: self.grid.clear_selection(), tooltip="Esc"
         )
         self.lbl_sel_count = QLabel()
         self.lbl_sel_count.setObjectName("SelectionCount")
         self.lbl_hint = QLabel(
-            "Klick = auswählen · Doppelklick = öffnen · Shift = Bereich · "
-            "Ziehen = Rahmen · F1 = Tastenkürzel"
+            "Klick = auswählen · Doppelklick = öffnen · F1 = Tastenkürzel"
         )
         self.lbl_hint.setObjectName("HintLabel")
         self.lbl_hint.setToolTip(
-            "Klick toggelt die Auswahl · Shift+Klick wählt einen Bereich · "
+            "Klick wählt aus oder ab · Umschalt+Klick wählt einen Bereich · "
             "Ziehen markiert mehrere Kacheln"
         )
         self.lbl_hint.setSizePolicy(
             QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred
         )
         self.btn_convert_mov = button(
-            "In MP4 umwandeln", "secondary", self._batch_convert_mov
+            "In MP4 …", "secondary", self._batch_convert_mov,
+            tooltip="Ausgewählte .mov-Videos in MP4 umwandeln",
         )
         self.btn_convert_mov.hide()
         self._batch_buttons = (
-            button("Score setzen", "secondary", self._batch_score),
-            button("Gruppe setzen", "secondary", self._batch_group),
+            button("Score …", "secondary", self._batch_score),
+            button("Gruppe …", "secondary", self._batch_group),
             button("Löschen", "danger", self._batch_delete),
         )
 
@@ -393,7 +454,7 @@ class MainWindow(QMainWindow):
     def _open_analysis(self) -> None:
         """Show the prompt statistics of the active library."""
         dlg = AnalysisDialog(self, self.db)
-        dlg.exec()
+        exec_closable(dlg)
         dlg.deleteLater()
 
     def _show_wheel(self) -> None:
@@ -446,9 +507,24 @@ class MainWindow(QMainWindow):
             scope=self.config.volume_uuid,
         )
         empty = not self.grid.cards and self._on_grid_page()
-        filtered = bool(self.db.get_by_type(self.current_view))
+        entries = self.db.get_by_type(self.current_view)
+        kept = sum(not entry.sorted_out for entry in entries)
+        shown, group = len(self.grid.cards), self.combo_group.currentText()
+        if group == SORTED_OUT:
+            self.lbl_count.setText(f"{shown} aussortiert")
+        elif shown == kept:
+            self.lbl_count.setText(plural(kept, *TYPE_NAMES[self.current_view]))
+        else:
+            self.lbl_count.setText(f"{shown} von {kept}")
+        filtered = bool(entries)
+        self._all_sorted_out = filtered and not kept and group != SORTED_OUT
+        self.btn_reset_filter.setText(
+            "Aussortierte zeigen" if self._all_sorted_out else "Filter zurücksetzen"
+        )
         self.lbl_empty.setText(
-            "Kein Eintrag passt zu Suche und Gruppe."
+            "Hier ist alles aussortiert."
+            if self._all_sorted_out
+            else "Kein Eintrag passt zu Suche und Gruppe."
             if filtered
             else f"Noch keine {TYPE_NAMES[self.current_view][1]}. "
             "Mit „+ Neuer Eintrag“ (Strg+N) fügst du welche hinzu."
@@ -458,8 +534,10 @@ class MainWindow(QMainWindow):
         self._sync_loading()
 
     def _reset_filter(self) -> None:
-        """Clear the search and the group filter and show every entry again."""
-        self.combo_group.setCurrentText(ALL_GROUPS)
+        """Clear the search and show all entries, or the sorted-out ones if only
+        those are left."""
+        target = SORTED_OUT if self._all_sorted_out else ALL_GROUPS
+        self.combo_group.setCurrentText(target)
         self.inp_search.clear()
         self.grid.setFocus()
 
@@ -542,6 +620,7 @@ class MainWindow(QMainWindow):
             self.plugin_import.abandon()
         self.grid.forget_all()
         self.recent_picks = []
+        self.notice.hide()  # its action belongs to the old library
         self.folder_sync.reset()
         self.inp_search.blockSignals(True)
         self.inp_search.clear()
@@ -557,10 +636,8 @@ class MainWindow(QMainWindow):
         ai = self.config.is_ai
         self.sidebar.set_mode(ai, self.config.has_folder)
         self.sidebar.set_last_sync(self.config.folder_last_sync)
-        self.inp_search.setPlaceholderText(
-            "Titel, Beschreibung, Prompt suchen…"
-            if ai
-            else "Titel, Beschreibung, Gruppe suchen…"
+        self.inp_search.setToolTip(
+            f"Sucht in Titel, Beschreibung, Gruppe{' und Prompt' if ai else ''} (Strg+F)"
         )
         has_images = bool(self.db.get_by_type(MediaType.IMAGE))
         has_videos = bool(self.db.get_by_type(MediaType.VIDEO))
@@ -708,19 +785,31 @@ class MainWindow(QMainWindow):
             return
         box = QMessageBox(self)
         box.setWindowTitle(title)
+        copies = plural(plan.copies, "Datei", "Dateien")
+        deletes = plural(plan.deletes, "Datei", "Dateien")
         box.setText(
-            f"Cloud-Abgleich: {plan.copies} übertragen, {plan.deletes} löschen. Fortfahren?"
+            f"{copies} übertragen und {deletes} löschen?"
+            if plan.deletes
+            else f"{copies} übertragen?"
         )
-        shown = plan.names[:30]
+        if plan.deletes:
+            # rclone syncs both ways: a file deleted on one side goes on the other.
+            box.setInformativeText(
+                "Gelöscht wird, was auf der anderen Seite schon fehlt: am PC "
+                "gelöschte Dateien in der Cloud, in der Cloud gelöschte am PC. "
+                "Die Namen stehen unter „Details“."
+            )
+        # Deletions first, so they are never among the cut ones.
+        names = sorted(plan.names, key=lambda name: not name.startswith("löschen"))
+        shown = names[:30]
         more = len(plan.names) - len(shown)
         box.setDetailedText(
             "\n".join(shown) + (f"\n… und {more} weitere" if more else "")
         )
-        box.setStandardButtons(
-            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.Cancel
-        )
-        box.setDefaultButton(QMessageBox.StandardButton.Cancel)
-        if box.exec() != QMessageBox.StandardButton.Yes:
+        start = box.addButton("Abgleichen", QMessageBox.ButtonRole.AcceptRole)
+        box.setDefaultButton(box.addButton(QMessageBox.StandardButton.Cancel))
+        box.exec()
+        if box.clickedButton() is not start:
             return
         self._cloud_plan = plan
         run_with_progress(
@@ -767,7 +856,8 @@ class MainWindow(QMainWindow):
         exports the video previews for the phone; afterwards the data is
         exchanged with the phone viewer (:mod:`mediavault.phone`) and the grid
         refreshed; callers must not refresh before, because the grid would
-        read the database while the worker writes to it.
+        read the database while the worker writes to it. The user can cancel;
+        files indexed until then stay.
 
         Args:
             report: Show a summary afterwards and record the sync time, for the
@@ -793,20 +883,36 @@ class MainWindow(QMainWindow):
             if config is not self.config and (folder := locate(config).folder)
         ]
 
-        def work() -> ImportResult | None:
+        def work(
+            report: Callable[[int, str], None], cancelled: Callable[[], bool]
+        ) -> ImportResult:
             """Scan the folder, then export the video previews for the phone."""
-            result = (
-                library.scan(
-                    db, mode, location, exclude=others, remove=_move_to_trash
+
+            def progress(number: int, total: int) -> None:
+                """Show "1.200 von 5.000" under the message."""
+                text = f"{number:,} von {total:,} Dateien".replace(",", ".")
+                report(100 * (number - 1) // total, text)
+
+            def thumb(entry: MediaItem) -> str:
+                """Build a missing preview; after a cancel only use finished ones."""
+                if not cancelled():
+                    return thumbnail_file(entry, location.volume, scope)
+                path = cache_path(entry, scope)
+                return path if path and os.path.isfile(path) else ""
+
+            if scan:
+                result = library.scan(
+                    db,
+                    mode,
+                    location,
+                    exclude=others,
+                    remove=_move_to_trash,
+                    progress=progress,
+                    cancelled=cancelled,
                 )
-                if scan
-                else None
-            )
-            if not scan:  # AI configs only import on request, but drop deleted files
-                library.drop_vanished(db, location)
-            phone.export_thumbs(
-                db, location, lambda e: thumbnail_file(e, location.volume, scope)
-            )
+            else:  # AI configs only import on request
+                result = ImportResult(missing=len(library.find_vanished(db, location)))
+            phone.export_thumbs(db, location, thumb)
             return result
 
         scanning.add(db)
@@ -816,6 +922,8 @@ class MainWindow(QMainWindow):
                 "Durchsuche Ordner nach neuen Dateien …",
                 work,
                 lambda worker: self._on_auto_scanned(worker, db, location, report),
+                report=True,
+                cancellable=True,
             )
         except Exception:
             scanning.discard(db)
@@ -836,8 +944,9 @@ class MainWindow(QMainWindow):
             logger.warning("Folder scan failed", exc_info=worker.error)
         if db is not self.db:
             return
-        self._sync_phone(location)
+        from_phone = self._sync_phone(location)
         self.refresh_data()
+        self._show_scan_notice(worker, report)
         if not report:
             return
         if worker.error is None and self.config.cloud_sync:
@@ -846,47 +955,121 @@ class MainWindow(QMainWindow):
                 self,
                 "Gleiche Handy-Daten mit der Cloud ab …",
                 cloud_sync.push_app_data,
-                lambda push: self._report_sync(worker, push.error),
+                lambda push: self._report_sync(worker, push.error, from_phone),
                 remote=self.config.cloud_sync,
                 folder=location.folder,
             )
             return
-        self._report_sync(worker)
+        self._report_sync(worker, from_phone=from_phone)
+
+    def _show_scan_notice(self, worker: Worker, report: bool) -> None:
+        """Tell above the grid what the scan did or could not do.
+
+        Args:
+            worker: The finished scan.
+            report: True when a message box follows that names errors and cleaned
+                files; then only missing files are offered here.
+        """
+        if worker.error is not None:
+            if not report:
+                self.notice.show_notice(
+                    "Der Ordner konnte nicht durchsucht werden. "
+                    f"Technischer Grund: {worker.error}",
+                    "Erneut versuchen",
+                    self.auto_scan_folder,
+                )
+            return
+        result: ImportResult = worker.result
+        parts = []
+        if result.cleaned and not report:
+            copies = plural(result.cleaned, "doppelte Datei", "doppelte Dateien")
+            parts.append(f"{copies} in den Papierkorb verschoben.")
+        if result.missing:
+            files = plural(result.missing, "Datei fehlt", "Dateien fehlen")
+            parts.append(f"{files} im Ordner. Einträge und Scores bleiben erhalten.")
+        if result.missing:
+            self.notice.show_notice(
+                " ".join(parts), "Einträge entfernen …", self._remove_missing
+            )
+        elif parts:
+            self.notice.show_notice(" ".join(parts))
+
+    def _remove_missing(self) -> None:
+        """Remove the entries without a file after confirmation."""
+        if not self._require_writable() or not self._library_ready():
+            return
+        answer = QMessageBox.question(
+            self,
+            "Einträge ohne Datei entfernen",
+            "Alle Einträge entfernen, deren Datei im Ordner fehlt?\n\n"
+            "Ihre Scores und Gruppen gehen dabei verloren.",
+            defaultButton=QMessageBox.StandardButton.No,
+        )
+        if answer != QMessageBox.StandardButton.Yes:
+            return
+        db = self.db
+        run_with_progress(
+            self,
+            "Entferne Einträge ohne Datei …",
+            library.drop_vanished,
+            lambda worker: self._on_missing_removed(worker, db),
+            db=db,
+            location=self._locate(),
+        )
+
+    def _on_missing_removed(self, worker: Worker, db: MediaDatabase) -> None:
+        """Refresh the grid and say how many entries were removed."""
+        if worker.error is not None:
+            QMessageBox.warning(
+                self,
+                "Speichern fehlgeschlagen",
+                f"Die Einträge konnten nicht entfernt werden:\n{worker.error}",
+            )
+            return
+        if db is self.db:
+            self.refresh_data()
+            removed = plural(worker.result, "Eintrag", "Einträge")
+            self.notice.show_notice(f"{removed} entfernt.")
 
     def _report_sync(
-        self, worker: Worker, cloud_error: Exception | None = None
+        self,
+        worker: Worker,
+        cloud_error: Exception | None = None,
+        from_phone: Counter[str] | None = None,
     ) -> None:
         """Show the result of a folder sync and record its time.
 
         Args:
             worker: The finished folder scan.
             cloud_error: Why the phone data could not be synced afterwards.
+            from_phone: Applied phone events by kind.
         """
         plan, self._cloud_plan = getattr(self, "_cloud_plan", None), None
         title = "Ordner synchronisieren"
         if worker.error is not None:
             QMessageBox.warning(self, title, f"Fehler beim Durchsuchen: {worker.error}")
             return
+        result: ImportResult = worker.result
+        counts = _sync_summary(result, plan, from_phone or Counter())
         if cloud_error is not None:
             QMessageBox.warning(
-                self, title, f"Cloud-Abgleich fehlgeschlagen:\n{cloud_error}"
+                self,
+                title,
+                "Der Ordner ist durchsucht, aber der Abgleich mit der Cloud ist "
+                f"fehlgeschlagen.\n\n{counts or 'Keine Änderungen im Ordner.'}\n\nTechnischer Grund: {cloud_error}",
             )
+            return
+        if result.cancelled:
+            QMessageBox.information(self, title, f"Abgebrochen. Bisher:\n\n{counts or 'keine Änderungen'}")
+            return
         self._on_folder_synced(False)
-        result = worker.result
-        cloud = (
-            f"Cloud: {plan.copies} übertragen, {plan.deletes} gelöscht\n"
-            if plan
-            else ""
-        )
         QMessageBox.information(
-            self,
-            title,
-            f"{cloud}{result.added} neu, {result.removed} entfernt (Datei gelöscht), "
-            f"{result.cleaned} doppelte Dateien gelöscht",
+            self, title, counts or "Alles ist schon auf dem neuesten Stand."
         )
 
-    def _sync_phone(self, location: LibraryRoot) -> None:
-        """Import the phone's changes and refresh its export."""
+    def _sync_phone(self, location: LibraryRoot) -> Counter[str]:
+        """Import the phone's changes and refresh its export; count them by kind."""
+        counts: Counter[str] = Counter()
         if not self.db.read_only:
             scope = self.config.volume_uuid
             phone.export_thumbs(
@@ -896,7 +1079,8 @@ class MainWindow(QMainWindow):
                     p if (p := cache_path(e, scope)) and os.path.isfile(p) else ""
                 ),
             )
-        phone.sync(self.db, location, self.theme.name, load_wheel_configs())
+        phone.sync(self.db, location, self.theme.name, load_wheel_configs(), counts)
+        return counts
 
     def _on_folder_synced(self, added: bool) -> None:
         """Record the time of a completed folder sync and show new entries."""
@@ -965,9 +1149,9 @@ class MainWindow(QMainWindow):
         elif dlg.selected_config is not None:
             self._activate_config(dlg.selected_config.db_path)
 
-    def _toggle_theme(self) -> None:
-        """Switch to the next theme at runtime."""
-        self.theme.toggle(QApplication.instance())
+    def _set_theme(self, name: str) -> None:
+        """Switch to a theme at runtime."""
+        self.theme.apply(QApplication.instance(), name)
         self.sidebar.set_theme(self.theme.name, self.theme.next_name)
 
     # --- Import plugins ---
@@ -1008,7 +1192,8 @@ class MainWindow(QMainWindow):
                 "Vorgang läuft",
                 "Ein Hintergrundvorgang (Download, Scan oder Umwandlung) läuft "
                 "noch. Bitte warte, bis er fertig ist, damit keine Datei halb "
-                "geschrieben wird.",
+                "geschrieben wird. Downloads kannst du auf der Seite „Downloads“ "
+                "abbrechen.",
             )
             event.ignore()
             return
@@ -1039,8 +1224,10 @@ class MainWindow(QMainWindow):
         on to the cards.
 
         Only active while the grid page is shown, so they never act on hidden
-        cards behind another page.
+        cards behind another page; Ctrl+F switches to it.
         """
+        if event.matches(QKeySequence.StandardKey.Find) and not self._on_grid_page():
+            self._show_page(self.current_view)
         # Grid shortcuts must not act on hidden cards behind another page.
         if not self._on_grid_page():
             super().keyPressEvent(event)
@@ -1080,14 +1267,34 @@ class MainWindow(QMainWindow):
         self.refresh_data()
 
     # --- Entries ---
-    def _open_detail(self, entry: MediaItem) -> None:
+    def _open_detail(
+        self,
+        entry: MediaItem,
+        redraw: Callable[[], MediaItem | None] | None = None,
+    ) -> None:
         """Open the detail dialog and remember the entry as a recent pick.
 
         Opens the edit dialog afterwards when the user asked for it. After browsing
         in the dialog, the grid continues at the entry shown last.
+
+        Args:
+            entry: Entry to show first.
+            redraw: Draws another random entry for the dialog's "Nochmal" button.
         """
-        self.recent_picks = [e for e in self.recent_picks if e is not entry]
-        self.recent_picks = [*self.recent_picks, entry][-RECENT_PICKS:]
+
+        def remember(pick: MediaItem) -> None:
+            """Keep ``pick`` out of the next random picks."""
+            others = [e for e in self.recent_picks if e is not pick]
+            self.recent_picks = [*others, pick][-RECENT_PICKS:]
+
+        def draw() -> MediaItem | None:
+            """Draw the next entry and remember it."""
+            pick = redraw()
+            if pick is not None:
+                remember(pick)
+            return pick
+
+        remember(entry)
         dlg = DetailDialog(
             self,
             entry,
@@ -1096,6 +1303,7 @@ class MainWindow(QMainWindow):
             root=self._locate().volume,
             preview_file=lambda shown: cache_path(shown, self.config.volume_uuid),
             entries=self.grid.entries,
+            redraw=draw if redraw is not None else None,
         )
         exec_closable(dlg)  # a click next to the dialog closes it
         dlg.deleteLater()
@@ -1121,44 +1329,50 @@ class MainWindow(QMainWindow):
             self.refresh_data()
 
     def _create_new(self) -> None:
-        """Ask what to create and run it.
+        """Let the user add files; AI configs only take images.
 
-        Offers single and batch creation per media type; AI configs only offer
-        images.
+        Otherwise a menu at the button asks for the media type first.
         """
         if not self._require_writable():
             return
-        types = (MediaType.IMAGE,) if self.config.is_ai else tuple(MediaType)
-        options: dict[str, Callable[[], None]] = {}
-        for media_type in types:
-            options[f"{TYPE_NAMES[media_type][0]} einzeln"] = partial(
-                self._create_single, media_type
-            )
-        for media_type in types:
-            options[f"{TYPE_NAMES[media_type][1]} Massenimport"] = partial(
-                self._batch_import, media_type
-            )
-        choice, ok = QInputDialog.getItem(
-            self, "Neu", "Aktion wählen:", list(options), 0, False
-        )
-        if ok:
-            options[choice]()
+        if self.config.is_ai:
+            self._add_files(MediaType.IMAGE)
+            return
+        menu = QMenu(self)
+        actions = {
+            menu.addAction(f"{TYPE_NAMES[media_type][1]} …"): media_type
+            for media_type in MediaType
+        }
+        menu.setActiveAction(next(iter(actions)))
+        btn = self.sidebar.btn_new
+        menu.setMinimumWidth(btn.width())
+        top = btn.mapToGlobal(btn.rect().topLeft())
+        chosen = menu.exec(top - QPoint(0, menu.sizeHint().height()))
+        menu.deleteLater()
+        if chosen is not None:
+            self._add_files(actions[chosen])
 
-    def _create_single(self, media_type: MediaType) -> None:
-        """Pick a file, check it, copy it into the library and edit the new entry.
+    def _add_files(self, media_type: MediaType) -> None:
+        """Pick files; one file opens the form, several are imported directly."""
+        paths, _ = file_dialogs.pick_files(
+            self,
+            f"{TYPE_NAMES[media_type][1]} hinzufügen",
+            library.file_filter(media_type),
+        )
+        if not paths or not self._library_ready():
+            return
+        if len(paths) == 1:
+            self._create_single(media_type, paths[0])
+        else:
+            self._batch_import(media_type, paths)
+
+    def _create_single(self, media_type: MediaType, path: str) -> None:
+        """Check a file, copy it into the library and edit the new entry.
 
         AI configs require AI metadata; duplicates are rejected. The file is only
         copied once every check passed, and the copy is removed again if the user
         cancels the edit dialog.
         """
-        if not self._require_writable():
-            return
-        path, _ = file_dialogs.pick_file(
-            self, "Datei auswählen", library.file_filter(media_type)
-        )
-        if not path or not self._library_ready():
-            return
-
         meta: dict[str, Any] = {}
         if self.config.is_ai:
             meta = extract_ai_metadata(path) or {}
@@ -1226,24 +1440,17 @@ class MainWindow(QMainWindow):
             except OSError:
                 logger.warning("Could not remove copy: %s", stored, exc_info=True)
 
-    def _batch_import(self, media_type: MediaType) -> None:
+    def _batch_import(self, media_type: MediaType, paths: list[str]) -> None:
         """Import several files as entries in the background, skipping duplicates.
 
         New entries get the group selected in the filter and are copied into the
         config folder. A summary is shown when files were skipped.
         """
-        if not self._require_writable():
-            return
-        paths, _ = file_dialogs.pick_files(
-            self, "Importieren", library.file_filter(media_type)
-        )
-        if not paths or not self._library_ready():
-            return
         group = self.combo_group.currentText()
         db, location = self.db, self._locate()
         run_with_progress(
             self,
-            f"Importiere {len(paths)} Datei(en) …",
+            f"Importiere {plural(len(paths), 'Datei', 'Dateien')} …",
             import_paths,
             lambda worker: self._on_batch_imported(worker, db),
             db=db,
@@ -1269,13 +1476,17 @@ class MainWindow(QMainWindow):
         if result.added and db is self.db:
             self.refresh_data()
         if result.duplicates or result.skipped_no_ai or result.failed:
-            summary = [f"{result.added} importiert", f"{result.duplicates} Duplikate"]
+            skipped = []
+            if result.duplicates:
+                skipped.append(plural(result.duplicates, "Duplikat", "Duplikate"))
             if result.failed:
-                summary.append(f"{result.failed} nicht kopierbar")
+                skipped.append(f"{result.failed} nicht kopierbar")
             if result.skipped_no_ai:
-                summary.append(f"{result.skipped_no_ai} ohne KI-Metadaten")
+                skipped.append(f"{result.skipped_no_ai} ohne KI-Metadaten")
             QMessageBox.information(
-                self, "Import", ", ".join(summary) + " übersprungen."
+                self,
+                "Import",
+                f"{result.added} importiert.\nÜbersprungen: {', '.join(skipped)}.",
             )
 
     def _batch_delete(self) -> None:
@@ -1292,16 +1503,23 @@ class MainWindow(QMainWindow):
         box.setWindowTitle("Löschen")
         count = len(doomed)
         box.setText("Eintrag löschen?" if count == 1 else f"{count} Einträge löschen?")
-        box.setInformativeText(
-            "„Dateien löschen“ verschiebt die Dateien in den Papierkorb."
-        )
+        info = "„Dateien löschen“ verschiebt die Dateien in den Papierkorb."
+        if self.config.has_folder:
+            info += (
+                "\n\n„Nur aus MediaVault entfernen“ löscht Score und Gruppe. Dateien im "
+                "Ordner der Mediathek kommen beim nächsten Scan als neue Einträge "
+                "zurück."
+            )
+        box.setInformativeText(info)
         btn_files = box.addButton(
             "Dateien löschen", QMessageBox.ButtonRole.DestructiveRole
         )
         btn_entries = box.addButton(
             "Nur aus MediaVault entfernen", QMessageBox.ButtonRole.AcceptRole
         )
-        box.addButton("Abbrechen", QMessageBox.ButtonRole.RejectRole)
+        box.setDefaultButton(
+            box.addButton("Abbrechen", QMessageBox.ButtonRole.RejectRole)
+        )
         box.exec()
         if box.clickedButton() is btn_files:
             if not self._library_ready():
@@ -1323,8 +1541,8 @@ class MainWindow(QMainWindow):
                 QMessageBox.warning(
                     self,
                     "Löschen",
-                    f"{len(kept)} Datei(en) ließen sich nicht löschen; "
-                    "ihre Einträge bleiben.",
+                    "Nicht in den Papierkorb verschoben: "
+                    f"{plural(len(kept), 'Datei', 'Dateien')}. Die Einträge bleiben.",
                 )
         elif box.clickedButton() is not btn_entries:
             return
@@ -1353,14 +1571,7 @@ class MainWindow(QMainWindow):
             self, "Score", "Neuer Score (1-100):", 50, 1, 100
         )
         if ok:
-            old = [(entry, entry.score) for entry in self.grid.selected]
-            for entry in self.grid.selected:
-                entry.score = score
-            if not self._save_db():
-                for entry, prev in old:
-                    entry.score = prev
-                return
-            self._finish_batch()
+            self._set_for_selection("score", score, f"Score {score} gesetzt")
 
     def _batch_group(self) -> None:
         """Assign an existing or newly typed group to all selected entries."""
@@ -1375,14 +1586,31 @@ class MainWindow(QMainWindow):
             True,
         )
         if ok:
-            old = [(entry, entry.group) for entry in self.grid.selected]
-            for entry in self.grid.selected:
-                entry.group = group.strip()
-            if not self._save_db():
-                for entry, prev in old:
-                    entry.group = prev
-                return
-            self._finish_batch()
+            name = group.strip()
+            done = f"Gruppe „{name}“ gesetzt" if name else "Gruppe entfernt"
+            self._set_for_selection("group", name, done)
+
+    def _set_for_selection(self, field: str, value: int | str, done: str) -> None:
+        """Set ``score`` or ``group`` of the selected entries and offer the undo."""
+        old = [(entry, getattr(entry, field)) for entry in self.grid.selected]
+        for entry, _prev in old:
+            setattr(entry, field, value)
+        if not self._save_db():
+            for entry, prev in old:
+                setattr(entry, field, prev)
+            return
+        self._finish_batch()
+
+        def undo() -> None:
+            """Restore the old values, except where they changed again since."""
+            for entry, prev in old:
+                if getattr(entry, field) == value:
+                    setattr(entry, field, prev)
+            self._save_db()
+            self.refresh_data()
+
+        entries = plural(len(old), "Eintrag", "Einträge")
+        self.notice.show_notice(f"{entries}: {done}.", "Rückgängig", undo)
 
     def _batch_convert_mov(self) -> None:
         """Convert selected .mov videos to fast-start .mp4, keeping all metadata."""
@@ -1403,7 +1631,9 @@ class MainWindow(QMainWindow):
             return
         box = QMessageBox(self)
         box.setWindowTitle("In MP4 umwandeln")
-        box.setText(f"{len(movs)} .mov-Video(s) in MP4 umwandeln?")
+        box.setText(
+            f"{plural(len(movs), '.mov-Video', '.mov-Videos')} in MP4 umwandeln?"
+        )
         box.setInformativeText(
             "Scores, Gruppen und Ansichten bleiben erhalten. Die alten .mov-Dateien "
             "wandern in den Papierkorb.\n\n"
@@ -1436,7 +1666,7 @@ class MainWindow(QMainWindow):
 
         run_with_progress(
             self,
-            f"Wandle {len(movs)} Video(s) in MP4 um …",
+            f"Wandle {plural(len(movs), 'Video', 'Videos')} in MP4 um …",
             work,
             lambda worker: self._on_mov_converted(worker, db, location),
         )
@@ -1482,38 +1712,54 @@ class MainWindow(QMainWindow):
             pool: Candidate entries; sorted-out ones are skipped.
             smart: True for the weighted pick (:meth:`MediaDatabase.get_random`).
         """
-        pool = [entry for entry in pool if not entry.sorted_out]
         root = self._locate().volume
-        for _attempt in range(5):
-            chosen = self.db.get_random(pool, smart, self.recent_picks)
-            if chosen is None:
-                break
-            path = volumes.absolute_path(chosen.file_path, root)
-            if path and os.path.isfile(path):
-                self._open_detail(chosen)
-                return
+
+        def draw() -> MediaItem | None:
+            """Return a random readable entry; ratings may have sorted some out."""
+            left = [entry for entry in pool if not entry.sorted_out]
+            for _attempt in range(5):
+                chosen = self.db.get_random(left, smart, self.recent_picks)
+                if chosen is None:
+                    break
+                path = volumes.absolute_path(chosen.file_path, root)
+                if path and os.path.isfile(path):
+                    return chosen
+            return None
+
+        first = draw()
+        if first is not None:
+            self._open_detail(first, draw)
+            return
         QMessageBox.information(
             self,
             "Zufall",
             "Die Dateien der gezogenen Einträge sind nicht erreichbar."
-            if pool
-            else "Hier gibt es noch keine Einträge zum Auswählen.",
+            if any(not entry.sorted_out for entry in pool)
+            else "Hier gibt es keine Einträge zum Ziehen.",
         )
 
     def _do_random(self, smart: bool, global_pool: bool) -> None:
-        """Pick a random entry from the current view or the library and open it."""
+        """Pick a random entry from the shown cards or the library and open it."""
         if self._library_ready():
-            pool = (
-                self.db.snapshot()
-                if global_pool
-                else self.db.get_by_type(self.current_view)
-            )
+            if self._search_timer.isActive():
+                self._flush_search()  # text typed just now belongs to the view
+            pool = self.db.snapshot() if global_pool else list(self.grid.entries)
             self._pick_and_open(pool, smart)
+
+    def _random_from_group(self, group: str) -> None:
+        """Open a random entry of the group the wheel drew."""
+        if self._library_ready():
+            pool = [e for e in self.db.snapshot() if e.group == group]
+            self._pick_and_open(pool, smart=False)
 
     def _open_group_random(self) -> None:
         """Let the user choose groups and types, then open a random entry from them."""
-        dlg = GroupRandomDialog(self, self.db)
+        key = self.db.filepath
+        dlg = GroupRandomDialog(
+            self, self.db, self._group_unchecked.get(key, ())
+        )
         accepted = dlg.exec()
         dlg.deleteLater()
-        if accepted and dlg.result_pool:
+        if accepted:
+            self._group_unchecked[key] = dlg.unchecked
             self._pick_and_open(dlg.result_pool, dlg.smart)

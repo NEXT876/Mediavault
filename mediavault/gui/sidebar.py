@@ -9,10 +9,13 @@ no web import, but get the analysis button; every config with a folder gets
 the folder sync button.
 """
 
-from PyQt6.QtCore import Qt, pyqtSignal
+from functools import partial
+
+from PyQt6.QtCore import QPoint, Qt, pyqtSignal
 from PyQt6.QtWidgets import (
     QHBoxLayout,
     QLabel,
+    QMenu,
     QPushButton,
     QScrollArea,
     QVBoxLayout,
@@ -21,7 +24,7 @@ from PyQt6.QtWidgets import (
 
 from mediavault.gui.collapsible import CollapsibleSection
 from mediavault.gui.theme import THEME_LABELS
-from mediavault.gui.widgets import button, hint_label
+from mediavault.gui.widgets import SMART_ALIGN, button, hint_label
 from mediavault.models import MediaType
 
 SCROLLBAR_WIDTH = 10  # QScrollBar:vertical width in theme.py
@@ -83,7 +86,7 @@ class Sidebar(QWidget):
         plugin_requested(str): Open the import of the plugin with this key.
         wheel_requested: Show the wheel of fortune.
         config_requested: Open the config switcher.
-        theme_requested: Switch to the next theme.
+        theme_requested(str): Switch to the theme with this name.
         new_requested: Create a new entry.
     """
 
@@ -97,7 +100,7 @@ class Sidebar(QWidget):
     plugin_requested = pyqtSignal(str)
     wheel_requested = pyqtSignal()
     config_requested = pyqtSignal()
-    theme_requested = pyqtSignal()
+    theme_requested = pyqtSignal(str)
     new_requested = pyqtSignal()
 
     def __init__(self, parent: QWidget | None = None) -> None:
@@ -167,7 +170,7 @@ class Sidebar(QWidget):
             self._add(layout, "▮  Analyse", self.analysis_requested)
         )
         self._btn_sync = self._add(
-            layout, "⟳  Ordner synchronisieren", self.sync_requested
+            layout, "⟳  Synchronisieren", self.sync_requested
         )
         self._btn_sync.setToolTip(
             "Ordner jetzt nach neuen Dateien durchsuchen, z. B. vom Handy hochgeladene"
@@ -190,6 +193,13 @@ class Sidebar(QWidget):
                 row, "⚖  Smart", True, global_pool,
                 f"Zufällig {tip}, gewichtet nach Score",
             )
+            # The taller font of ⚖ pushes the text down.
+            smart.setStyleSheet(SMART_ALIGN)
+            height = max(normal.sizeHint().height(), smart.sizeHint().height())
+            for btn in (normal, smart):
+                btn.setFixedHeight(height)
+            if not global_pool:
+                self._view_random = (normal, smart)
             _set_shortcut(normal, f"Ctrl+{key}")
             _set_shortcut(smart, f"Ctrl+Shift+{key}")
             layout.addLayout(row)
@@ -218,14 +228,16 @@ class Sidebar(QWidget):
         layout.addStretch()
         config_row = QHBoxLayout()
         config_row.setSpacing(4)
-        self._add(config_row, "⚙  Config wechseln", self.config_requested)
-        self._btn_theme = self._add(config_row, "", self.theme_requested)
+        self._add(config_row, "⚙  Mediatheken", self.config_requested)
+        self._btn_theme = _nav_button("")
+        self._btn_theme.clicked.connect(lambda _=False: self._choose_theme())
+        config_row.addWidget(self._btn_theme)
         self._btn_theme.setProperty("iconOnly", True)
         self._btn_theme.setFixedWidth(36)
         config_row.setStretch(0, 1)
         bottom.addLayout(config_row)
 
-        btn_new = button(
+        self.btn_new = btn_new = button(
             "+  Neuer Eintrag", "primary", self.new_requested.emit, cursor=True
         )
         btn_new.setFixedHeight(40)
@@ -283,6 +295,9 @@ class Sidebar(QWidget):
             btn.setChecked(media_type == page)
         self._btn_downloads.setChecked(page == DOWNLOADS)
         self._btn_wheel.setChecked(page == WHEEL)
+        # Other pages have no "current view" to draw from.
+        for btn in self._view_random:
+            btn.setEnabled(isinstance(page, MediaType))
 
     def set_stick_status(self, text: str) -> None:
         """Show the connection state of the config's stick."""
@@ -291,7 +306,7 @@ class Sidebar(QWidget):
     def set_last_sync(self, stamp: str) -> None:
         """Show when the config's folder was last synchronized."""
         self._lbl_last_sync.setText(
-            f"Zuletzt synchronisiert: {stamp}" if stamp else "Noch nicht synchronisiert"
+            f"Zuletzt: {stamp}" if stamp else "Noch nicht synchronisiert"
         )
 
     def set_sync_running(self, running: bool) -> None:
@@ -341,8 +356,31 @@ class Sidebar(QWidget):
         self._btn_downloads.setVisible(has_jobs)
 
     def set_theme(self, name: str, next_name: str) -> None:
-        """Show the active theme's icon; the tooltip names it and the next one."""
+        """Show the active theme's icon; the menu preselects ``next_name``."""
+        self._theme, self._next_theme = name, next_name
         self._btn_theme.setText(_THEME_ICONS[name])
-        self._btn_theme.setToolTip(
-            f"{THEME_LABELS[name]} – klicken für {THEME_LABELS[next_name]}"
-        )
+        self._btn_theme.setToolTip(f"{THEME_LABELS[name]} – klicken zum Wechseln")
+        self._btn_theme.setAccessibleName(f"Theme wechseln, jetzt {THEME_LABELS[name]}")
+
+    def theme_menu(self) -> QMenu:
+        """Build the menu with one checkable entry per theme."""
+        menu = QMenu(self)
+        for name, label in THEME_LABELS.items():
+            action = menu.addAction(f"{_THEME_ICONS[name]}  {label}")
+            action.setCheckable(True)
+            action.setChecked(name == self._theme)
+            action.triggered.connect(partial(self._request_theme, name))
+            if name == self._next_theme:
+                menu.setActiveAction(action)
+        return menu
+
+    def _request_theme(self, name: str, _checked: bool = False) -> None:
+        """Ask the window for the chosen theme."""
+        self.theme_requested.emit(name)
+
+    def _choose_theme(self) -> None:
+        """Open the theme menu above its button."""
+        menu = self.theme_menu()
+        top = self._btn_theme.mapToGlobal(self._btn_theme.rect().topLeft())
+        menu.exec(top - QPoint(0, menu.sizeHint().height()))
+        menu.deleteLater()

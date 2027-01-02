@@ -11,6 +11,7 @@ plugin state back to the plugin (:func:`plugin_import.apply_imported`).
 
 from dataclasses import dataclass, field
 from enum import Enum
+from functools import partial
 
 from PyQt6.QtCore import Qt, QTimer, pyqtSignal
 from PyQt6.QtWidgets import (
@@ -24,28 +25,30 @@ from PyQt6.QtWidgets import (
 )
 
 from mediavault.database import MediaDatabase
-from mediavault.gui.widgets import button, hint_label
+from mediavault.gui.widgets import button, hint_label, plural
 from mediavault.gui.worker import Worker
 from mediavault.models import RemotePost
 from mediavault.remote import download_and_import
 
 
 class JobState(str, Enum):
-    """Lifecycle state of one queued download: waiting, running, done or error."""
+    """Lifecycle state of one queued download."""
 
     WAITING = "waiting"
     RUNNING = "running"
     DONE = "done"
     ERROR = "error"
+    CANCELLED = "cancelled"
 
 
 OPEN_STATES = (JobState.WAITING, JobState.RUNNING)
 
 _JOB_ICONS = {
-    JobState.WAITING: "⏳",
+    JobState.WAITING: "◷",
     JobState.RUNNING: "⬇",
     JobState.DONE: "✔",
     JobState.ERROR: "⚠",
+    JobState.CANCELLED: "×",
 }
 
 
@@ -71,6 +74,8 @@ class DownloadJob:
         imported: Entries added (when done).
         duplicates: Files already in the database (when done).
         failed: Files that failed to download (when done).
+        failed_ids: IDs of the failed posts, downloaded again by a retry.
+        cancelling: True while a running job stops after its current file.
         detail: Error text or one line per failed file.
     """
 
@@ -91,6 +96,8 @@ class DownloadJob:
     imported: int = 0
     duplicates: int = 0
     failed: int = 0
+    failed_ids: set[str] = field(default_factory=set)
+    cancelling: bool = False
     detail: str = ""
 
 
@@ -103,20 +110,32 @@ def download_status_text(job: DownloadJob) -> str:
     if job.state is JobState.WAITING:
         return "Wartet in der Warteschlange"
     if job.state is JobState.RUNNING:
+        if job.cancelling:
+            return "Bricht nach dieser Datei ab …"
         if job.total:
             # ``done`` counts finished files; the next one is in progress.
             return f"Lädt Datei {min(job.done + 1, job.total)} von {job.total}"
         return "Startet …"
     if job.state is JobState.ERROR:
         return "Fehlgeschlagen"
-    parts = [f"{job.imported} importiert", f"{job.duplicates} Duplikate"]
+    parts = [f"{job.imported} importiert", plural(job.duplicates, "Duplikat", "Duplikate")]
+    if job.state is JobState.CANCELLED:
+        parts.insert(0, "Abgebrochen")
     if job.failed:
         parts.append(f"{job.failed} fehlgeschlagen")
     return ", ".join(parts)
 
 
 class DownloadRow(QFrame):
-    """Card on the downloads page showing one job's icon, title, status and progress."""
+    """Card on the downloads page showing one job's icon, title, status and progress.
+
+    Signals:
+        cancel_requested: Stop or skip the job.
+        retry_requested: Run a failed or cancelled job again.
+    """
+
+    cancel_requested = pyqtSignal()
+    retry_requested = pyqtSignal()
 
     def __init__(self, job: DownloadJob) -> None:
         """Build the card and fill it with the job's current state."""
@@ -146,6 +165,12 @@ class DownloadRow(QFrame):
         layout.setSpacing(10)
         layout.addWidget(self.lbl_icon, 0, Qt.AlignmentFlag.AlignTop)
         layout.addLayout(text_layout, 1)
+        self.btn_cancel = button("Abbrechen", "ghost", self.cancel_requested.emit)
+        self.btn_retry = button(
+            "Erneut versuchen", "secondary", self.retry_requested.emit
+        )
+        for btn in (self.btn_cancel, self.btn_retry):
+            layout.addWidget(btn, 0, Qt.AlignmentFlag.AlignTop)
         self.set_job(job)
 
     def set_job(self, job: DownloadJob) -> None:
@@ -160,6 +185,11 @@ class DownloadRow(QFrame):
         self.lbl_detail.setText(job.detail)
         self.lbl_detail.setVisible(bool(job.detail))
         self.setToolTip(job.detail)
+        self.btn_cancel.setVisible(job.state in OPEN_STATES)
+        self.btn_cancel.setEnabled(not job.cancelling)
+        self.btn_retry.setVisible(
+            done_with_errors or job.state in (JobState.ERROR, JobState.CANCELLED)
+        )
 
 
 class DownloadsPage(QWidget):
@@ -169,7 +199,7 @@ class DownloadsPage(QWidget):
         progress(int, int): ``(done, total)`` from the worker thread; connected
             to :meth:`_on_progress` so the update happens on the GUI thread.
         queue_changed: The job list or a job's state changed (sidebar badge).
-        job_finished(DownloadJob): A job reached DONE or ERROR.
+        job_finished(DownloadJob): A started job ended, in any state.
         reveal_requested: A download is still running 1.5 s after queuing; the
             window may switch to this page.
         emptied: :meth:`clear_finished` removed the last job.
@@ -266,6 +296,32 @@ class DownloadsPage(QWidget):
         self.lbl_activity.setVisible(bool(text))
         self._render()
 
+    def cancel(self, job: DownloadJob) -> None:
+        """Skip a waiting job, or stop a running one after its current file."""
+        if job.state is JobState.WAITING:
+            job.state = JobState.CANCELLED
+        elif job is self._active and self._worker is not None:
+            job.cancelling = True
+            self._worker.requestInterruption()
+        self._render()
+
+    def retry(self, job: DownloadJob) -> None:
+        """Queue a job again: only its failed files, or all after an abort.
+
+        Files that are already there are reused and counted as duplicates.
+        """
+        if job.state in OPEN_STATES:
+            return
+        if job.state is JobState.DONE:
+            job.selected_ids = job.failed_ids
+        job.state = JobState.WAITING
+        job.imported = job.duplicates = job.failed = 0
+        job.failed_ids = set()
+        job.detail = ""
+        self._render()
+        if self._active is None:
+            self._start_next()
+
     def clear_finished(self) -> None:
         """Drop finished jobs and report when the page became empty."""
         self._jobs = [job for job in self._jobs if job.state in OPEN_STATES]
@@ -312,10 +368,12 @@ class DownloadsPage(QWidget):
         self.scroll.setWidget(container)
         layout.addWidget(self.scroll, 1)
 
-        self.lbl_empty = QLabel("Keine Downloads.")
+        self.lbl_empty = QLabel(
+            "Keine Downloads. Starte einen Web-Import in der Seitenleiste."
+        )
         self.lbl_empty.setObjectName("MutedLabel")
         self.lbl_empty.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        layout.addWidget(self.lbl_empty)
+        layout.addWidget(self.lbl_empty, 1)
 
     def _render(self) -> None:
         """Sync job cards, summary, clear button and empty state with the jobs."""
@@ -329,6 +387,8 @@ class DownloadsPage(QWidget):
             row = self._rows.get(job.number)
             if row is None:
                 row = DownloadRow(job)
+                row.cancel_requested.connect(partial(self.cancel, job))
+                row.retry_requested.connect(partial(self.retry, job))
                 self._rows[job.number] = row
                 self._rows_layout.addWidget(row)
             else:
@@ -367,6 +427,7 @@ class DownloadsPage(QWidget):
             fallback_group=job.fallback_group,
             root=job.root,
             progress=self.progress.emit,
+            cancellable=True,
         )
         self._worker = worker
         worker.finished.connect(self._finish)
@@ -385,7 +446,8 @@ class DownloadsPage(QWidget):
         """Record the worker's outcome, update the job and start the next one.
 
         An exception from the worker marks the job as ERROR with its message;
-        per-file failures leave it DONE with the failures as detail.
+        per-file failures leave it DONE with the failures as detail. A cancelled
+        job keeps the files that were already imported.
         """
         worker = self._worker
         job = self._active
@@ -396,16 +458,18 @@ class DownloadsPage(QWidget):
         worker.deleteLater()
         if worker.error is not None:
             job.state = JobState.ERROR
-            job.detail = str(worker.error)
+            job.detail = f"Unerwarteter Fehler: {worker.error}"
         elif worker.result is not None:
-            job.state = JobState.DONE
+            job.state = JobState.CANCELLED if job.cancelling else JobState.DONE
             job.imported = worker.result.imported
             job.duplicates = worker.result.duplicates
             job.failed = len(worker.result.failed)
+            job.failed_ids = worker.result.failed_ids
             job.detail = "\n".join(worker.result.failed)
         else:
             job.state = JobState.ERROR
             job.detail = "Download wurde ohne Ergebnis beendet."
+        job.cancelling = False
         self._render()
         self.job_finished.emit(job)
         self._start_next()

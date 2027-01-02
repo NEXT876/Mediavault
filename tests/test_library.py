@@ -86,7 +86,7 @@ def test_scan_skips_the_phone_data_folder_and_drops_its_old_entries(tmp_path):
     assert (lib / "_MediaVault" / "thumbs" / "p.webp").exists()
 
 
-def test_scan_drops_entries_whose_file_was_deleted(tmp_path):
+def test_scan_keeps_entries_without_a_file_until_they_are_dropped(tmp_path):
     lib = tmp_path / "lib"
     keep = _touch(lib / "keep.png", b"k")
     gone = str(lib / "gone.png")
@@ -101,8 +101,11 @@ def test_scan_drops_entries_whose_file_was_deleted(tmp_path):
 
     result = library.scan(db, MODE_NORMAL, LibraryRoot(folder=str(lib)))
 
-    assert result.removed == 1
+    assert result.missing == 1
     assert result.added == 0  # the rubbish copy is not imported again
+    assert sorted(e.title for e in db.entries) == ["gone", "keep", "outside"]
+
+    assert library.drop_vanished(db, LibraryRoot(folder=str(lib))) == 1
     assert sorted(e.title for e in db.entries) == ["keep", "outside"]
 
 
@@ -117,7 +120,8 @@ def test_scan_keeps_entries_when_every_file_is_missing(tmp_path):
 
     result = library.scan(db, MODE_NORMAL, LibraryRoot(folder=str(lib)))
 
-    assert result.removed == 0
+    assert result.missing == 0  # an unmounted folder is no list of lost files
+    assert library.drop_vanished(db, LibraryRoot(folder=str(lib))) == 0
     assert len(db.entries) == 2
 
 
@@ -232,7 +236,7 @@ def test_scan_keeps_the_rating_of_a_renamed_or_moved_file(tmp_path):
 
     result = library.scan(db, MODE_NORMAL, LibraryRoot(folder=str(lib)))
 
-    assert (result.added, result.removed) == (0, 0)
+    assert (result.added, result.missing) == (0, 0)
     assert len(db.entries) == 2
     assert rated.image_path == new and rated.score == 97
 
@@ -396,3 +400,29 @@ def test_paths_in_use_covers_previews_of_the_remaining_entries(tmp_path):
     assert library.paths_in_use(db, [video], location) == {
         path_key(str(tmp_path / "media" / "p.png"), str(tmp_path))
     }
+
+
+def test_a_cancelled_scan_keeps_what_was_indexed(tmp_path):
+    lib = tmp_path / "lib"
+    for name in ("a", "b", "c"):
+        _touch(lib / f"{name}.png", name.encode())
+    db = MediaDatabase(str(tmp_path / "db.json"))
+    seen = []
+
+    result = library.scan(
+        db,
+        MODE_NORMAL,
+        LibraryRoot(folder=str(lib)),
+        progress=lambda number, total: seen.append((number, total)),
+        cancelled=lambda: len(seen) >= 2,
+    )
+
+    assert result.cancelled and result.added == len(db.entries) == 2
+    assert seen == [(1, 3), (2, 3)]
+
+
+def test_sort_by_last_viewing_and_by_age(tmp_path):
+    old, new = MediaItem("old", last_watched=5.0), MediaItem("new", last_watched=1.0)
+    entries = [old, new]
+    assert library.visible_entries(entries, "", "", "long_unseen")[0] is new
+    assert library.visible_entries(entries, "", "", "newest")[0] is new

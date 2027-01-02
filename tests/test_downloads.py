@@ -36,12 +36,12 @@ def test_status_text_covers_every_state(tmp_path):
     done = _job(
         tmp_path, state=JobState.DONE, imported=3, duplicates=1, failed=0
     )
-    assert download_status_text(done) == "3 importiert, 1 Duplikate"
+    assert download_status_text(done) == "3 importiert, 1 Duplikat"
 
     failed = _job(
         tmp_path, state=JobState.DONE, imported=3, duplicates=1, failed=2
     )
-    assert download_status_text(failed) == "3 importiert, 1 Duplikate, 2 fehlgeschlagen"
+    assert download_status_text(failed) == "3 importiert, 1 Duplikat, 2 fehlgeschlagen"
 
     assert download_status_text(_job(tmp_path, state=JobState.ERROR)) == "Fehlgeschlagen"
 
@@ -52,3 +52,44 @@ def test_status_text_never_claims_a_file_past_the_total(tmp_path):
     job = _job(tmp_path, state=JobState.RUNNING, done=2, total=2)
 
     assert download_status_text(job) == "Lädt Datei 2 von 2"
+
+
+def test_cancel_and_retry(tmp_path, monkeypatch):
+    monkeypatch.setenv("QT_QPA_PLATFORM", "offscreen")
+    from types import SimpleNamespace
+
+    from PyQt6.QtWidgets import QApplication
+
+    from mediavault.gui import downloads
+
+    app = QApplication.instance() or QApplication([])
+    assert app is not None
+    started = []
+    monkeypatch.setattr(
+        downloads.DownloadsPage,
+        "_start_next",
+        lambda self: started.append([j.number for j in self._jobs]),
+    )
+    page = downloads.DownloadsPage()
+    waiting = _job(tmp_path)
+    failed = _job(
+        tmp_path, number=2, state=JobState.DONE, failed=1, failed_ids={"2"}
+    )
+    page._jobs += [waiting, failed]
+
+    page.cancel(waiting)
+    assert waiting.state is JobState.CANCELLED
+    page.retry(waiting)  # never started: everything again
+    assert (waiting.state, waiting.selected_ids) == (JobState.WAITING, {"1", "2"})
+    page.retry(failed)  # only the failed post
+    assert (failed.state, failed.selected_ids) == (JobState.WAITING, {"2"})
+    assert (failed.failed, failed.failed_ids) == (0, set())
+    assert len(started) == 2
+
+    stopped = []
+    waiting.state = JobState.RUNNING
+    page._active = waiting
+    page._worker = SimpleNamespace(requestInterruption=lambda: stopped.append(1))
+    page.cancel(waiting)
+    assert waiting.state is JobState.RUNNING and waiting.cancelling and stopped
+    page._active = page._worker = None

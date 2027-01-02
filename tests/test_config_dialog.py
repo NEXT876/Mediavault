@@ -75,7 +75,7 @@ def test_delete_removes_only_inactive_configs(app, saved, tmp_path, monkeypatch)
     monkeypatch.setattr(
         dialogs.QMessageBox,
         "question",
-        lambda *_args: QMessageBox.StandardButton.Yes,
+        lambda *_args, **_kwargs: QMessageBox.StandardButton.Yes,
     )
     dlg = ConfigDialog(None, configs, configs[0].db_path)
 
