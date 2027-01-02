@@ -55,8 +55,12 @@ const compare = (a, b) => a.localeCompare(b, 'de', { numeric: true, sensitivity:
 const byName = (a, b) => compare(a.name, b.name)
 
 // label: what the tile shows, so "name" order follows it
-export function sortEntries(nodes, mode, label = n => n.name) {
-  const cmp = mode === 'date' ? (a, b) => (b.timestamp - a.timestamp) || byName(a, b)
+// itemOf gives the item behind the orders "score" and "watched"; files without one come last.
+export function sortEntries(nodes, mode, label = n => n.name, itemOf = () => null) {
+  const desc = value => (a, b) => (value(b) - value(a)) || byName(a, b)
+  const cmp = mode === 'date' ? desc(n => n.timestamp)
+    : mode === 'score' ? desc(n => itemOf(n)?.score ?? 0)
+    : mode === 'watched' ? desc(n => itemOf(n)?.last_watched ?? 0)
     : (a, b) => compare(label(a), label(b)) || byName(a, b)
   return [...nodes].sort(cmp)
 }

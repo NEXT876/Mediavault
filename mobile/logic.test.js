@@ -438,3 +438,11 @@ test('plural', () => {
   assert.equal(plural(1, 'Datei', 'Dateien'), '1 Datei')
   assert.equal(plural(0, 'Datei', 'Dateien'), '0 Dateien')
 })
+
+test('sortEntries by score and by last viewing, files without an item last', () => {
+  const nodes = [{ name: 'a' }, { name: 'b' }, { name: 'c' }]
+  const items = { a: { score: 30, last_watched: 9 }, c: { score: 80, last_watched: 2 } }
+  const sorted = mode => sortEntries(nodes, mode, n => n.name, n => items[n.name]).map(n => n.name)
+  assert.deepEqual(sorted('score'), ['c', 'a', 'b'])
+  assert.deepEqual(sorted('watched'), ['a', 'c', 'b'])
+})

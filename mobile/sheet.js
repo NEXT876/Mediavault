@@ -12,8 +12,9 @@ const option = (label, checked) => {
 }
 
 // Resolves with { groups, types, action } when an action button is pressed with a valid choice, null when cancelled.
-// actions: [{ id, label, primary? }], types: also ask for Bilder/Videos (both preselected), groups: names to choose from.
-export function chooseGroups({ title, groups, types = false, actions }) {
+// actions: [{ id, label, primary? }], types: also ask for Bilder/Videos (both ticked by default), groups: names to choose from,
+// chosen/chosenTypes: what is ticked at the start.
+export function chooseGroups({ title, groups, chosen = [], types = false, chosenTypes = ['image', 'video'], actions }) {
   return new Promise(resolve => {
     const dlg = $('sheet')
     let result = null
@@ -22,18 +23,18 @@ export function chooseGroups({ title, groups, types = false, actions }) {
     const kids = [make('h2', { id: 'sheet-title', textContent: title })]
     if (!groups.length) kids.push(make('p', { className: 'mut', textContent: 'Keine Gruppen vorhanden.' }))
     else {
-      const boxes = groups.map(g => option(g, false))
+      const boxes = groups.map(g => option(g, chosen.includes(g)))
       kids.push(make('fieldset', {}, [make('legend', { textContent: 'Gruppen' }), make('div', { className: 'glist' }, boxes.map(b => b[0]))]))
-      const kinds = [['image', 'Bilder'], ['video', 'Videos']].map(([k, label]) => [k, ...option(label, true)])
+      const kinds = [['image', 'Bilder'], ['video', 'Videos']].map(([k, label]) => [k, ...option(label, chosenTypes.includes(k))])
       if (types) kids.push(make('fieldset', {}, [make('legend', { textContent: 'Medientyp' }), make('div', { className: 'types' }, kinds.map(k => k[1]))]))
       const hint = make('p', { className: 'err', role: 'alert', hidden: true, textContent: `Bitte mindestens eine Gruppe${types ? ' und einen Typ' : ''} wählen.` })
       kids.push(hint)
       for (const a of actions) {
         acts.append(make('button', { type: 'button', className: 'btn' + (a.primary ? ' pri' : ''), textContent: a.label, onclick: () => {
-          const chosen = groups.filter((_, i) => boxes[i][1].checked)
+          const picked = groups.filter((_, i) => boxes[i][1].checked)
           const kindsOn = types ? kinds.filter(k => k[2].checked).map(k => k[0]) : []
-          hint.hidden = chosen.length > 0 && (!types || kindsOn.length > 0)
-          if (hint.hidden) { result = { groups: chosen, types: kindsOn, action: a.id }; dlg.close() }
+          hint.hidden = picked.length > 0 && (!types || kindsOn.length > 0)
+          if (hint.hidden) { result = { groups: picked, types: kindsOn, action: a.id }; dlg.close() }
         } }))
       }
     }

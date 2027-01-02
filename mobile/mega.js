@@ -44,7 +44,7 @@ export async function logout() {
   generation++
   stopStream()
   streamed.clear()
-  for (const k of ['mv-session', 'mv-folder', 'mv-sort', 'mv-wheel']) localStorage.removeItem(k)
+  for (const k of ['mv-session', 'mv-folder', 'mv-sort', 'mv-wheel', 'mv-groups']) localStorage.removeItem(k)
   for (const k of Object.keys(localStorage)) if (/^mv-(queue|sent):/.test(k)) localStorage.removeItem(k)
   await caches.delete('mv-files')
   await caches.delete('mv-thumbs')

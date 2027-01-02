@@ -1,5 +1,5 @@
 import { login, restoreSession, logout, getFile, streamUrl, stopStream, answerRange, STREAM_MIN, streamFailed, cachedThumb, makeThumb, exportThumb, trash, upload, epoch, findLibrary, loadExport, cachedExport, saveCachedExport } from './mega.js'
-import { DATA_DIR, mediaKind, showsAsImage, knownContent, collectMedia, listFolders, sortEntries, isNetworkError, scoreTier, sortedOut, relPath, retryPause, reloadOnReturn, createViewerGestures } from './logic.js'
+import { DATA_DIR, mediaKind, showsAsImage, knownContent, collectMedia, listFolders, sortEntries, isNetworkError, plural, scoreTier, sortedOut, relPath, retryPause, reloadOnReturn, createViewerGestures } from './logic.js'
 import * as scores from './scores.js'
 import { showRating, render as renderRating } from './rating.js'
 import * as random from './random.js'
@@ -12,7 +12,7 @@ const store = {
   set: (k, v) => { try { localStorage.setItem(k, v) } catch {} },
 }
 // state.lib: undefined while loading, null without MediaVault data, else { root, dataDir, export }
-const state = { storage: null, folder: null, lib: null, page: 'image', entries: [], tiles: new Map() }
+const state = { storage: null, folder: null, lib: null, page: 'image', order: [], entries: [], tiles: new Map() }
 let thumbUrls = []
 
 // ---- theme (palettes live in index.html) ----
@@ -74,7 +74,8 @@ function openFolder(folder) {
   scores.flush() // the old library's queue (a no-op without one)
   scores.activate(null)
   random.reset()
-  renderMore(); wheel.refresh()
+  $('search').value = $('filter').value = ''
+  renderLibState(); wheel.refresh()
   for (const e of document.querySelectorAll('.fname')) e.textContent = folder === state.storage.root ? 'Alles (Cloud Drive)' : folder.name
   show('s-lib')
   showPage(store.get('mv-tab') === 'video' ? 'video' : 'image', true)
@@ -102,13 +103,15 @@ function applyLibrary(found, data, { cached = false } = {}) {
   if (!found || data) applyTheme(data?.theme)
   scores.activate(state.lib, { cached })
   // the data just loaded may change the "name" order and which items are sorted out
+  renderFilter()
+  state.stale = shown != null // the viewer keeps its order, so sort again once it closes
   const entries = gridEntries()
   if (entries.length !== state.entries.length || entries.some((n, i) => n !== state.entries[i])) renderGrid()
   state.tiles.forEach(refreshTile)
   syncViewerRating()
   // tiles drawn before the export arrived show ▶ or the phone's own frame; retry visible ones the PC has a preview for
   if (data) state.tiles.forEach(t => { if (t.seen && !t.pcThumb && scores.item(t.node)?.thumb) enqueue(t) })
-  renderMore(); wheel.refresh()
+  renderLibState(); wheel.refresh()
 }
 
 async function loadLibrary(folder, retryStep = 0) {
@@ -191,6 +194,10 @@ function showPage(page, force) {
   }
   if (VIEWS[page] === 'library') renderGrid()
   if (page === 'wheel') wheel.refresh()
+  if (page === 'random') $('rscope').textContent = viewLabel()
+  if (page === 'more') scores.flush()?.catch(() => {}).then(renderLibState)
+  $('quick').hidden = $('upload').hidden = VIEWS[page] !== 'library'
+  renderLibState()
   scrollTo(0, 0)
 }
 
@@ -204,15 +211,24 @@ function toast(text) {
 
 const wheel = initWheel({ getExport: () => state.lib?.export, toast })
 
-// mode: normal|smart (the page type, as last shown), all|allsmart (images and videos), groups (sheet)
+const needsPc = mode => /smart|groups/.test(mode)
+const noPcReason = () => state.lib === undefined ? 'Die Daten vom PC werden noch geladen.' : 'Smart und Gruppen gibt es nur mit den Daten vom PC.'
+const savedGroups = () => { try { return JSON.parse(store.get('mv-groups')) ?? {} } catch { return {} } }
+
+// mode: normal|smart (the grid as last shown, with its filter and search), all|allsmart (images and videos),
+// groups (sheet), quick (the header's dice: smart as soon as the PC's data is there)
 async function startRandom(mode) {
-  let spec = { kinds: mode.startsWith('all') ? ['image', 'video'] : [store.get('mv-tab') === 'video' ? 'video' : 'image'], smart: mode.endsWith('smart') }
+  if (needsPc(mode) && !state.lib?.export) return toast(noPcReason())
+  const both = ['image', 'video']
+  let spec = mode.startsWith('all') ? { kinds: both, smart: mode === 'allsmart' } : { kinds: both, nodes: gridEntries(), smart: mode !== 'normal' }
   if (mode === 'groups') {
     const r = await chooseGroups({
-      title: 'Gruppen-Zufall', groups: state.lib?.export?.groups ?? [], types: true,
-      actions: [{ id: 'normal', label: '🎲 Normal' }, { id: 'smart', label: '⚖️ Smart', primary: true }],
+      title: 'Gruppen-Zufall', groups: state.lib.export.groups ?? [], types: true,
+      chosen: savedGroups().groups, chosenTypes: savedGroups().types,
+      actions: [{ id: 'normal', label: '🎲 Zufall' }, { id: 'smart', label: '⚖️ Smart', primary: true }],
     })
     if (!r) return
+    store.set('mv-groups', JSON.stringify({ groups: r.groups, types: r.types }))
     spec = { kinds: r.types, groups: r.groups, smart: r.action === 'smart' }
   }
   const node = random.begin(state.folder, spec)
@@ -220,11 +236,18 @@ async function startRandom(mode) {
   else toast('Keine passenden Einträge.')
 }
 
-function renderMore() {
+// Everything that says whether the PC's data is there: hint above the grid, random buttons, "Mehr"
+function renderLibState() {
+  $('lib-hint').hidden = !state.lib || !!state.lib.export
+  for (const b of document.querySelectorAll('[data-random]')) b.setAttribute('aria-disabled', String(needsPc(b.dataset.random) && !state.lib?.export))
+  $('rhint').textContent = state.lib?.export ? 'Smart zieht öfter, was einen hohen Score hat oder lange nicht dran war. Aussortiertes kommt nie.' : noPcReason()
+  const left = scores.unsent()
+  $('more-unsent').hidden = !left
+  $('more-unsent').textContent = `${plural(left, 'Bewertung oder Aufruf wartet', 'Bewertungen und Aufrufe warten')} noch auf die Übertragung zu MEGA.`
   $('more-info').textContent = state.lib === undefined ? 'Wird geladen …'
     : state.lib?.export
       ? `Mit MediaVault verbunden${state.lib.cached ? ' (gespeicherter Stand, aktualisiere …)' : ''} · Theme vom PC: ${THEMES[document.documentElement.dataset.theme]}`
-    : state.lib ? 'MediaVault-Daten konnten nicht geladen werden. Ordner neu öffnen, um es erneut zu versuchen.'
+    : state.lib ? 'Die Daten vom PC konnten nicht geladen werden.'
     : 'Dieser Ordner gehört zu keiner MediaVault-Config. Score, Smart-Zufall und Gruppen sind hier aus.'
 }
 
@@ -233,6 +256,7 @@ $('s-lib').onclick = e => {
   if (page) showPage(page)
   else if (random) startRandom(random)
   else if (action === 'upload') pickFiles()
+  else if (action === 'reload') loadLibrary(state.folder)
   else if (action === 'folder') showFolders()
   else if (action === 'logout') doLogout()
 }
@@ -270,7 +294,7 @@ function setThumb(tile, blob) {
   const url = URL.createObjectURL(blob)
   thumbUrls.push(url)
   const img = new Image()
-  img.alt = tile.node.name
+  img.alt = '' // the tile itself has the name
   img.onerror = () => { if (tile.isConnected) placeholder(tile, mediaKind(tile.node.name) === 'video' ? '▶' : '⚠') }
   img.src = url
   tile.thumb.replaceChildren(img)
@@ -321,6 +345,7 @@ function refreshTile(tile) {
     tile.badge.dataset.tier = scoreTier(it.score)
   }
   tile.grp.textContent = it?.group ?? ''
+  tile.setAttribute('aria-label', [title, it && `Score ${it.score}`, it?.group].filter(Boolean).join(', '))
 }
 scores.onChange(node => {
   const tile = state.tiles.get(node)
@@ -330,12 +355,44 @@ scores.onChange(node => {
   renderRating()
   renderPosition()
 })
+let searchTimer
+$('search').oninput = () => { clearTimeout(searchTimer); searchTimer = setTimeout(renderGrid, 150) }
 
 const gridTab = () => store.get('mv-tab') === 'video' ? 'video' : 'image'
-const gridSort = () => store.get('mv-sort') === 'name' ? 'name' : 'date'
+const gridSort = () => ['name', 'score', 'watched'].includes(store.get('mv-sort')) ? store.get('mv-sort') : 'date'
 // images and videos are never mixed in one grid, like the desktop app; sorted-out items only show when chosen
-const inGrid = n => mediaKind(n.name) === gridTab() && sortedOut(scores.item(n)) === ($('filter').value === 'out')
-const gridEntries = () => sortEntries(collectMedia(state.folder).filter(inGrid), gridSort(), scores.title)
+const OUT = 'out', GROUP = 'group:' // values of #filter; a group is GROUP + its name
+const query = () => $('search').value.trim().toLowerCase()
+function inGrid(n) {
+  const it = scores.item(n), filter = $('filter').value
+  return mediaKind(n.name) === gridTab() && sortedOut(it) === (filter === OUT)
+    && (!filter.startsWith(GROUP) || it?.group === filter.slice(GROUP.length))
+    && `${scores.title(n)} ${it?.group ?? ''}`.toLowerCase().includes(query())
+}
+// While the viewer is open the order stays as it is: views and ratings would otherwise move the neighbours around.
+function gridEntries() {
+  const media = collectMedia(state.folder)
+  if (shown) {
+    const there = new Set(media), known = new Set(state.order)
+    state.order = [...state.order.filter(n => there.has(n)), ...media.filter(n => !known.has(n))]
+  } else state.order = sortEntries(media, gridSort(), scores.title, scores.item)
+  return state.order.filter(inGrid)
+}
+
+// "Videos · Berge · „see“ (12)": what "Ansicht" draws from
+function viewLabel() {
+  const filter = $('filter').selectedOptions[0]
+  const parts = [gridTab() === 'image' ? 'Bilder' : 'Videos', filter?.value && filter.text, query() && `„${$('search').value.trim()}“`]
+  return `${parts.filter(Boolean).join(' · ')} (${gridEntries().length})`
+}
+
+function renderFilter() {
+  const sel = $('filter'), keep = sel.value
+  const groups = (state.lib?.export?.groups ?? []).map(g => new Option(g, GROUP + g))
+  sel.replaceChildren(new Option('Alle Gruppen', ''), ...groups, new Option('Aussortiert (Score ≤ 20)', OUT))
+  sel.value = keep
+  if (sel.selectedIndex < 0) sel.value = ''
+}
 
 function renderGrid() {
   observer.disconnect()
@@ -348,17 +405,17 @@ function renderGrid() {
     const i = state.entries.indexOf(shown)
     current = i < 0 ? Math.min(current, state.entries.length) : i
   }
-  $('lib-title').textContent = tab === 'image' ? '🖼️ Bilder' : '🎬 Videos'
+  $('lib-icon').textContent = tab === 'image' ? '🖼️' : '🎬'
+  $('lib-title').textContent = tab === 'image' ? 'Bilder' : 'Videos'
   $('lib-count').textContent = state.entries.length
   $('sort').value = sort
   $('lib-msg').hidden = state.entries.length > 0
-  $('lib-msg').textContent = $('filter').value === 'out' ? 'Nichts aussortiert.' : `Keine ${tab === 'image' ? 'Bilder' : 'Videos'} in diesem Ordner.`
+  $('lib-msg').textContent = query() || $('filter').value.startsWith(GROUP) ? 'Nichts gefunden.' : $('filter').value === OUT ? 'Nichts aussortiert.' : `Keine ${tab === 'image' ? 'Bilder' : 'Videos'} in diesem Ordner.`
   state.tiles = new Map()
   $('grid').replaceChildren(...state.entries.map((node, i) => {
     const tile = document.createElement('button')
     tile.className = 'tile'
     tile.node = node
-    tile.setAttribute('aria-label', node.name)
     const part = (cls, tag = 'span') => Object.assign(document.createElement(tag), { className: cls })
     tile.thumb = part('thumb')
     tile.ttl = part('ttl')
@@ -646,6 +703,7 @@ function closeViewer() {
   $('viewer').hidden = true
   $('s-lib').inert = false
   document.documentElement.classList.remove('viewing')
+  if (state.stale && state.folder) { state.stale = false; renderGrid() }
   const tile = VIEWS[state.page] === 'library' && state.tiles.get(last)
   ;(tile || opener)?.focus?.()
   opener = null

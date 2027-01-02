@@ -44,16 +44,23 @@
   .btn, .fld { min-height:44px; padding:8px 14px; border-radius:8px; border:1px solid var(--border); background:var(--alt); color:var(--text); }
   .fld { width:100%; margin:4px 0; background:var(--inp); }
   select.fld { width:auto; margin:0; }
-  #filter { min-width:0; flex:0 1 122px; margin-left:auto; }
+  .tools { display:flex; gap:8px; margin:0 0 12px; }
+  #search { flex:1 1 120px; min-width:0; margin:0; }
+  #filter { flex:0 1 180px; min-width:0; text-overflow:ellipsis; }
+  i { font-style:normal; }
   @media (hover:hover) { .btn:hover { background:var(--hover); } }
+  .btn:active, #nav button:active { background:var(--hover); }
+  .tile:active { opacity:.7; }
   .btn:disabled { background:transparent; color:var(--muted); cursor:default; }
   .btn.pri { background:linear-gradient(var(--pfill), var(--pfill)) padding-box, var(--accent) border-box; border-color:transparent; color:var(--pfilltext); font-weight:600; }
   @media (hover:hover) { .btn.pri:hover { background:linear-gradient(var(--pfillh), var(--pfillh)) padding-box, var(--accent) border-box; } }
-  .btn.pri:disabled { background:var(--alt); color:var(--muted); }
+  .btn.pri:active { background:linear-gradient(var(--pfillh), var(--pfillh)) padding-box, var(--accent) border-box; }
+  .btn.pri:disabled, .btn[aria-disabled="true"] { background:var(--alt); border-color:var(--border); color:var(--muted); cursor:default; }
+  #nav button[aria-disabled="true"] i, .btn[aria-disabled="true"] i { opacity:.45; }
   .panel, .card { background:var(--surface); border:1px solid var(--border); border-radius:10px; box-shadow:var(--glow); padding:16px; }
   .card { width:calc(100% - 32px); max-width:420px; margin:max(16px, 6vh) auto; }
   .card .btn { display:block; width:100%; margin-top:8px; text-align:center; }
-  .brand b { display:block; font-size:var(--fs-title); font-weight:600; line-height:1.25; }
+  .brand h1 { margin:0; font-size:var(--fs-title); font-weight:600; line-height:1.25; }
   .brand small { display:block; color:var(--muted); }
   .brand { margin-bottom:12px; }
   .err { background:var(--danger); color:#fff; border-radius:8px; padding:8px 12px; margin:8px 0; }
@@ -72,21 +79,26 @@
   main { padding:12px max(12px, env(safe-area-inset-right)) 24px 12px; min-width:0; }
   .pagehead { display:flex; align-items:center; justify-content:space-between; gap:12px; margin:0 0 12px; min-height:44px; }
   h2 { margin:0; font-size:var(--fs-heading); font-weight:600; }
-  h2 .mut { font-weight:400; font-size:var(--fs-body); margin-left:4px; }
+  h2 .mut { font-weight:400; font-size:var(--fs-body); }
+  h3 { margin:20px 0 8px; font-size:var(--fs-body); font-weight:600; overflow-wrap:anywhere; }
+  h3:first-child { margin-top:0; }
+  .pair { display:grid; grid-template-columns:1fr 1fr; gap:8px; }
+  #rhint { margin:16px 0 0; }
+  #lib-hint { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:8px 16px; padding:10px 16px; margin:0 0 12px; }
   #up-msg { margin:0 0 12px; }
   #uprog { display:block; width:100%; height:4px; margin-bottom:12px; appearance:none; border:0; background:var(--alt); }
   #uprog::-webkit-progress-bar { background:var(--alt); }
   #uprog::-webkit-progress-value { background:var(--primary); }
   #uprog::-moz-progress-bar { background:var(--primary); }
-  .modes { display:grid; gap:8px; margin-top:12px; }
-  .modes .btn, [data-view="more"] .btn { text-align:left; }
+  [data-view="more"] .btn { text-align:left; }
 
   @media (max-width:699.98px) {
     #top { position:sticky; top:0; z-index:4; display:flex; align-items:center; gap:12px; background:var(--bg); border-bottom:1px solid var(--border);
       padding:max(8px, env(safe-area-inset-top)) max(12px, env(safe-area-inset-right)) 8px max(12px, env(safe-area-inset-left)); }
     #top .brand { flex:1; min-width:0; margin:0; }
-    #top .brand b { font-size:var(--fs-heading); line-height:1.2; }
-    #upload { flex:none; font-size:var(--fs-caption); }
+    #top .brand h1 { font-size:var(--fs-heading); line-height:1.2; }
+    #upload, #quick { flex:none; font-size:var(--fs-caption); }
+    #quick { order:1; width:48px; padding:0; font-size:20px; /* icon size */ }
     #top .brand small { white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
     main { padding-left:max(12px, env(safe-area-inset-left)); padding-bottom:calc(88px + env(safe-area-inset-bottom)); }
     #nav { position:fixed; left:0; right:0; bottom:0; z-index:5; border-top:1px solid var(--border);
@@ -103,6 +115,8 @@
       padding:16px 12px max(16px, env(safe-area-inset-bottom)) calc(12px + env(safe-area-inset-left)); }
     #nav .brand { padding:0 4px; }
     #nav button { gap:10px; padding:9px 12px; text-align:left; }
+    #nav .pair { gap:4px; }
+    #nav .pair button { gap:6px; padding-inline:8px; }
     @media (hover:hover) { #nav button:hover:not([aria-current]) { background:var(--hover); color:var(--text); } }
     #nav button[aria-current]::before { left:-1px; top:20%; bottom:20%; width:3px; }
     #nav button i { font-style:normal; min-width:1.4em; text-align:center; white-space:nowrap; }
@@ -117,17 +131,19 @@
   .thumb { grid-column:1 / -1; position:relative; aspect-ratio:1; overflow:hidden; background:var(--alt); border-radius:9px; }
   .thumb img { width:100%; height:100%; object-fit:cover; display:block; }
   .ph { position:absolute; inset:0; display:flex; flex-direction:column; align-items:center; justify-content:center;
-    padding:4px; text-align:center; font-size:var(--fs-caption); color:var(--muted); word-break:break-all; overflow:hidden; }
+    padding:4px; text-align:center; font-size:var(--fs-caption); color:var(--muted); overflow-wrap:anywhere; overflow:hidden; }
+  .pt { display:-webkit-box; -webkit-box-orient:vertical; -webkit-line-clamp:2; overflow:hidden; line-height:1.25; }
   .ph b { font-size:28px; /* icon size */ color:var(--text); }
   .ttl { grid-column:1 / -1; font-weight:600; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
   .grp { color:var(--muted); text-align:right; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
-  .badge { justify-self:start; padding:2px 8px; border-radius:9px; font-size:var(--fs-caption); font-weight:600; color:#fff; background:var(--s-bad); }
+  .badge { justify-self:start; white-space:nowrap; padding:2px 8px; border-radius:9px; font-size:var(--fs-caption); font-weight:600; color:#fff; background:var(--s-bad); }
   .badge[data-tier="high"] { background:var(--s-high); }
   .badge[data-tier="mid"] { background:var(--s-mid); }
   .badge[data-tier="low"] { background:var(--s-low); }
   @media (max-width:699.98px) {
     .ttl, .grp { display:none; }
     .badge { position:absolute; left:6px; bottom:6px; }
+    .ph { padding-bottom:30px; } /* clear of the badge */
   }
   @media (min-width:700px) {
     .grid { grid-template-columns:repeat(3, minmax(0, 1fr)); gap:12px; } /* iPad portrait: 3 columns (auto-fill at 190px would give 2) */
@@ -284,7 +300,7 @@
   <button id="offline-logout" class="btn">Abmelden</button>
 </section>
 <section id="s-login" class="card" hidden>
-  <div class="brand"><b>MediaVault</b><small>Deine Medienbibliothek</small></div>
+  <div class="brand"><h1>MediaVault</h1><small>Deine Medienbibliothek</small></div>
   <form id="login-form">
     <input id="email" class="fld" type="email" placeholder="E-Mail" autocomplete="username" required>
     <input id="password" class="fld" type="password" placeholder="Passwort" autocomplete="current-password" required>
@@ -295,32 +311,31 @@
   <p class="err" id="login-msg"></p>
 </section>
 <section id="s-folder" class="card" hidden>
-  <div class="brand"><b>MediaVault</b><small>Ordner wählen</small></div>
+  <div class="brand"><h1>MediaVault</h1><small>Ordner wählen</small></div>
   <div id="folder-list"></div>
 </section>
 <div id="s-lib" hidden>
   <header id="top">
-    <div class="brand"><b>MediaVault</b><small class="fname"></small></div>
-    <button id="upload" class="btn" data-action="upload">⬆️ Hochladen</button>
+    <div class="brand"><h1>MediaVault</h1><small class="fname"></small></div>
+    <button id="upload" class="btn" data-action="upload"><i aria-hidden="true">⬆️</i> Hochladen</button>
+    <button id="quick" class="btn pri" data-random="quick" aria-label="Zufall aus der Ansicht"><i aria-hidden="true">🎲</i></button>
   </header>
   <nav id="nav" aria-label="Hauptnavigation">
-    <div class="brand w"><b>MediaVault</b><small class="fname"></small></div>
+    <div class="brand w"><h1>MediaVault</h1><small class="fname"></small></div>
     <div class="sec w">Ansichten</div>
-    <button data-page="image"><i>🖼️</i>Bilder</button>
-    <button data-page="video"><i>🎬</i>Videos</button>
-    <button data-page="random" class="n"><i>🎲</i>Zufall</button>
+    <button data-page="image"><i aria-hidden="true">🖼️</i>Bilder</button>
+    <button data-page="video"><i aria-hidden="true">🎬</i>Videos</button>
+    <button data-page="random" class="n"><i aria-hidden="true">🎲</i>Zufall</button>
     <div class="sec w">Zufall</div>
-    <button class="w" data-random="normal"><i>🎲</i>Normal</button>
-    <button class="w" data-random="smart"><i>⚖️</i>Smart</button>
-    <button class="w" data-random="all"><i>🌍</i>Alles</button>
-    <button class="w" data-random="allsmart"><i>⚖️🌍</i>Alles Smart</button>
-    <button class="w" data-random="groups"><i>📂</i>Aus Gruppen</button>
+    <div class="pair w"><button data-random="normal"><i aria-hidden="true">🎲</i>Ansicht</button><button data-random="smart" aria-label="Smart aus der Ansicht"><i aria-hidden="true">⚖️</i>Smart</button></div>
+    <div class="pair w"><button data-random="all"><i aria-hidden="true">🌍</i>Alles</button><button data-random="allsmart" aria-label="Smart aus allem"><i aria-hidden="true">⚖️</i>Smart</button></div>
+    <button class="w" data-random="groups"><i aria-hidden="true">📂</i>Aus Gruppen</button>
     <div class="sec w">Extras</div>
-    <button data-page="wheel"><i>🎡</i>Glücksrad</button>
-    <button class="w" data-action="folder"><i>📁</i>Ordner wechseln</button>
-    <button class="w" data-action="upload"><i>⬆️</i>Hochladen</button>
-    <button class="w" data-action="logout"><i>🚪</i>Abmelden</button>
-    <button data-page="more" class="n"><i>⋯</i>Mehr</button>
+    <button data-page="wheel"><i aria-hidden="true">🎡</i>Glücksrad</button>
+    <button class="w" data-action="folder"><i aria-hidden="true">📁</i>Ordner wechseln</button>
+    <button class="w" data-action="upload"><i aria-hidden="true">⬆️</i>Hochladen</button>
+    <button class="w" data-action="logout"><i aria-hidden="true">🚪</i>Abmelden</button>
+    <button data-page="more" class="n"><i aria-hidden="true">⋯</i>Mehr</button>
   </nav>
   <main>
     <progress id="uprog" max="1" value="0" hidden></progress>
@@ -328,28 +343,37 @@
     <input id="pick" type="file" accept="image/*,video/*" multiple hidden>
     <section data-view="library">
       <div class="pagehead">
-        <h2><span id="lib-title"></span><span id="lib-count" class="mut"></span></h2>
-        <select id="filter" class="btn fld" aria-label="Anzeige" autocomplete="off"><option value="">Alle</option><option value="out">Aussortiert (Score ≤ 20)</option></select>
-        <select id="sort" class="btn fld" aria-label="Sortierung"><option value="date">Neueste</option><option value="name">Name</option></select>
+        <h2><span id="lib-icon" aria-hidden="true"></span> <span id="lib-title"></span> <span id="lib-count" class="mut"></span></h2>
+        <select id="sort" class="btn fld" aria-label="Sortierung"><option value="date">Neueste</option><option value="name">Name</option><option value="score">Score ↓</option><option value="watched">Zuletzt gesehen</option></select>
       </div>
+      <div class="tools">
+        <input id="search" class="fld" type="search" placeholder="Suchen" aria-label="Titel oder Gruppe suchen" autocomplete="off" enterkeyhint="search">
+        <select id="filter" class="btn fld" aria-label="Gruppe" autocomplete="off"><option value="">Alle Gruppen</option></select>
+      </div>
+      <div id="lib-hint" class="panel" role="status" hidden><span>Scores und Gruppen fehlen: Die Daten vom PC konnten nicht geladen werden.</span><button class="btn" data-action="reload">Erneut laden</button></div>
       <p id="lib-msg" class="mut" hidden></p>
       <div class="grid" id="grid"></div>
     </section>
     <section data-view="random" hidden>
-      <div class="pagehead"><h2>🎲 Zufall</h2></div>
+      <div class="pagehead"><h2><span aria-hidden="true">🎲</span> Zufall</h2></div>
       <div class="panel">
-        <p class="mut" style="margin:0">Wähle, wie zufällig gezogen wird.</p>
-        <div class="modes">
-          <button class="btn" data-random="normal">🎲 Normal</button>
-          <button class="btn" data-random="smart">⚖️ Smart</button>
-          <button class="btn" data-random="all">🌍 Alles</button>
-          <button class="btn" data-random="allsmart">⚖️🌍 Alles Smart</button>
-          <button class="btn" data-random="groups">📂 Aus Gruppen</button>
+        <h3 id="rscope"></h3>
+        <div class="pair">
+          <button class="btn" data-random="normal"><i aria-hidden="true">🎲</i> Ansicht</button>
+          <button class="btn pri" data-random="smart" aria-label="Smart aus der Ansicht"><i aria-hidden="true">⚖️</i> Smart</button>
         </div>
+        <h3>Alle Bilder und Videos</h3>
+        <div class="pair">
+          <button class="btn" data-random="all"><i aria-hidden="true">🌍</i> Alles</button>
+          <button class="btn" data-random="allsmart" aria-label="Smart aus allem"><i aria-hidden="true">⚖️</i> Smart</button>
+        </div>
+        <h3>Nur bestimmte Gruppen</h3>
+        <button class="btn" data-random="groups" style="width:100%"><i aria-hidden="true">📂</i> Aus Gruppen …</button>
+        <p id="rhint" class="mut"></p>
       </div>
     </section>
     <section data-view="wheel" hidden>
-      <div class="pagehead"><h2>🎡 Glücksrad</h2></div>
+      <div class="pagehead"><h2><span aria-hidden="true">🎡</span> Glücksrad</h2></div>
       <div id="wheelpage">
         <div id="wbox"><canvas id="wcanvas" tabindex="0" role="button" aria-label="Glücksrad drehen"></canvas></div>
         <div class="panel" id="wpanel">
@@ -369,10 +393,11 @@
       </div>
     </section>
     <section data-view="more" hidden>
-      <div class="pagehead"><h2>⋯ Mehr</h2></div>
+      <div class="pagehead"><h2><span aria-hidden="true">⋯</span> Mehr</h2></div>
       <div class="panel">
-        <button class="btn" data-action="folder" style="width:100%">📁 Ordner wechseln</button>
-        <button class="btn" data-action="logout" style="width:100%; margin-top:8px">🚪 Abmelden</button>
+        <button class="btn" data-action="folder" style="width:100%"><i aria-hidden="true">📁</i> Ordner wechseln</button>
+        <button class="btn" data-action="logout" style="width:100%; margin-top:8px"><i aria-hidden="true">🚪</i> Abmelden</button>
+        <p id="more-unsent" role="status" style="margin:12px 0 0" hidden></p>
         <p id="more-info" class="mut" style="margin:12px 0 0"></p>
       </div>
     </section>
@@ -387,7 +412,7 @@
     <div id="vnav">
       <button id="vprev" aria-label="Vorheriges">‹</button>
       <span id="vcount"></span>
-      <button id="again" hidden>⚄&#xFE0E; Nochmal</button>
+      <button id="again" hidden><i aria-hidden="true">🎲</i> Nochmal</button>
       <button id="vnext" aria-label="Nächstes">›</button>
     </div>
     <div id="rate">

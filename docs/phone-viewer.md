@@ -2,8 +2,8 @@
 
 An installable web app for iPhone and iPad in the look of the desktop app:
 browse a library's images and videos, open them fullscreen, see and set
-scores (rating 1–5 or an exact score), pick at random (Normal, Smart, Alles,
-Alles Smart, Aus Gruppen), spin the wheel of fortune with the saved wheel
+scores (rating 1–5 or an exact score), search by title or group, pick at random
+(Ansicht, Alles, each also as Smart, and Aus Gruppen, as on the PC), spin the wheel of fortune with the saved wheel
 lists and groups, upload photos and videos into the top folder of the library, and
 delete them (🗑 in the viewer: into MEGA's rubbish bin, then removed on the PC
 and from MediaVault at its next scan).
@@ -39,8 +39,12 @@ and from MediaVault at its next scan).
   videos. A video MediaVault does not know yet shows ▶ until it was opened
   once or MediaVault started again.
 - Items with a score of 20 or less are sorted out, as on the PC: the grid hides
-  them and no random pick draws them. Choose "Aussortiert" next to the sort
-  order to see them; from a score of 21 on they are back in their group.
+  them and no random pick draws them. Choose "Aussortiert" in the group
+  filter to see them; from a score of 21 on they are back in their group.
+- "Ansicht" draws from the grid as shown last, with its group filter and search;
+  "Alles" from all images and videos. The 🎲 in the header is the smart pick from
+  the grid. Smart and groups need the data from the PC.
+- A rating can be taken back for six seconds ("Rückgängig").
 - GIFs count as videos, on the PC and on the phone.
 - "Löschen" in MediaVault asks whether to delete the files too: they go to the
   system trash (in a MEGA folder also to MEGA's rubbish bin, so they vanish

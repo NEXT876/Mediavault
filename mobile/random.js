@@ -22,9 +22,9 @@ function draw() {
   return node
 }
 
-// spec: { kinds: ['image'|'video'], groups?: [names], smart }. Returns the first pick, or null (pool empty, no session).
-export function begin(folder, { kinds, groups = null, smart }) {
-  const pool = randomPool(collectMedia(folder), { kinds, groups }, scores.item)
+// spec: { nodes?: draw from these instead of the whole folder, kinds: ['image'|'video'], groups?: [names], smart }. Returns the first pick, or null (pool empty, no session).
+export function begin(folder, { nodes, kinds, groups = null, smart }) {
+  const pool = randomPool(nodes ?? collectMedia(folder), { kinds, groups }, scores.item)
   if (!pool.length) {
     sess = null
     return null
