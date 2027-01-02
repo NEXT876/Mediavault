@@ -702,3 +702,13 @@ test('getFile with keep: false leaves the full file out of the cache', async () 
     else delete globalThis.caches
   }
 })
+
+test('a cancelled upload stops sending and creates no file', async () => {
+  const size = 8 * (1 << 20)
+  const { folder, cipher } = fakeFolder(size)
+  const ctrl = new AbortController()
+  const running = upload(folder, new File([new Uint8Array(size)], 'v.mov'), () => ctrl.abort(), new Set(), ctrl.signal)
+  await assert.rejects(running, { name: 'AbortError' })
+  await new Promise(r => setTimeout(r, 200))
+  assert.ok(cipher().length < size)
+})

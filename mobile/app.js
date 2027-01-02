@@ -1,5 +1,5 @@
 import { login, restoreSession, logout, getFile, streamUrl, stopStream, answerRange, STREAM_MIN, streamFailed, cachedThumb, makeThumb, exportThumb, trash, upload, epoch, findLibrary, loadExport, cachedExport, saveCachedExport } from './mega.js'
-import { DATA_DIR, mediaKind, showsAsImage, knownContent, collectMedia, listFolders, sortEntries, isNetworkError, plural, scoreTier, sortedOut, relPath, retryPause, reloadOnReturn, createViewerGestures } from './logic.js'
+import { DATA_DIR, mediaKind, showsAsImage, knownContent, collectMedia, listFolders, sortEntries, isNetworkError, errorText, plural, scoreTier, sortedOut, relPath, retryPause, reloadOnReturn, createViewerGestures } from './logic.js'
 import * as scores from './scores.js'
 import { showRating, render as renderRating } from './rating.js'
 import * as random from './random.js'
@@ -33,14 +33,32 @@ function show(id) {
 navigator.serviceWorker?.register('./sw.js').catch(e => console.warn('no service worker', e))
 navigator.serviceWorker?.addEventListener('message', e => { if (e.data?.kind === 'range') answerRange(e.data, e.ports[0]) })
 
+// Where the app was before reloadOnReturn() started it over; sessionStorage, so a fresh start begins at the top
+function takePlace() {
+  try {
+    const place = JSON.parse(sessionStorage.getItem('mv-place'))
+    sessionStorage.removeItem('mv-place')
+    return place
+  } catch { return null }
+}
+function keepPlace() {
+  const f = $('filter').selectedOptions[0]
+  try { sessionStorage.setItem('mv-place', JSON.stringify({ page: state.page, y: scrollY, search: $('search').value, filter: [f.text, f.value] })) } catch {}
+}
+
 async function start() {
   show('s-start')
+  $('slow').hidden = true
+  const slow = setTimeout(() => { $('slow').hidden = false }, 8000)
   try {
     state.storage = await restoreSession()
   } catch (err) {
-    $('offline-msg').textContent = isNetworkError(err) ? '' : `Fehler: ${err?.message || err}`
+    console.error('start failed', err)
+    $('offline-msg').textContent = `${errorText(err, navigator.onLine)}.`
     show('s-offline')
     return
+  } finally {
+    clearTimeout(slow)
   }
   state.storage ? afterLogin() : show('s-login')
 }
@@ -48,7 +66,7 @@ async function start() {
 function afterLogin() {
   const saved = state.storage.files[store.get('mv-folder')]
   // a folder deleted elsewhere is still found by its id: uploads would land in the rubbish bin
-  saved?.directory && relPath(saved, state.storage.trash) === null ? openFolder(saved) : showFolders()
+  saved?.directory && relPath(saved, state.storage.trash) === null ? openFolder(saved, takePlace()) : showFolders()
 }
 
 // Any MEGA folder can be opened, with or without a MediaVault config behind it.
@@ -58,14 +76,17 @@ function showFolders() {
   $('folder-list').replaceChildren(...items.map(({ node, path, count }) => {
     const b = document.createElement('button')
     b.className = 'btn folder'
-    b.append(path, Object.assign(document.createElement('span'), { textContent: `${count} Dateien` }))
+    b.append(path, Object.assign(document.createElement('span'), { textContent: (node === state.folder ? 'geöffnet · ' : '') + plural(count, 'Datei', 'Dateien') }))
+    if (node === state.folder) b.setAttribute('aria-current', 'true')
     b.onclick = () => openFolder(node)
     return b
   }))
+  $('folder-cancel').hidden = !state.folder
   show('s-folder')
+  scrollTo(0, 0)
 }
 
-function openFolder(folder) {
+function openFolder(folder, place = null) {
   libToken++
   clearLibRetry()
   store.set('mv-folder', folder.nodeId)
@@ -74,12 +95,23 @@ function openFolder(folder) {
   scores.flush() // the old library's queue (a no-op without one)
   scores.activate(null)
   random.reset()
-  $('search').value = $('filter').value = ''
+  renderFilter()
+  $('search').value = place?.search ?? ''
+  $('filter').value = ''
+  // the group list comes with the PC's data; until then the remembered choice stands in for it
+  if (place?.filter[1]) $('filter').add(new Option(...place.filter, true, true))
   renderLibState(); wheel.refresh()
   for (const e of document.querySelectorAll('.fname')) e.textContent = folder === state.storage.root ? 'Alles (Cloud Drive)' : folder.name
   show('s-lib')
-  showPage(store.get('mv-tab') === 'video' ? 'video' : 'image', true)
+  showPage(place?.page ?? gridTab(), true)
+  state.scroll = place?.y
+  if (place && !place.filter[1]) restoreScroll()
   loadLibrary(folder) // after the grid: the export never blocks it
+}
+
+function restoreScroll() {
+  if (state.scroll) scrollTo(0, state.scroll)
+  state.scroll = 0
 }
 
 let libToken = 0
@@ -107,6 +139,7 @@ function applyLibrary(found, data, { cached = false } = {}) {
   state.stale = shown != null // the viewer keeps its order, so sort again once it closes
   const entries = gridEntries()
   if (entries.length !== state.entries.length || entries.some((n, i) => n !== state.entries[i])) renderGrid()
+  restoreScroll() // a remembered group filter shows its tiles only now
   state.tiles.forEach(refreshTile)
   syncViewerRating()
   // tiles drawn before the export arrived show ▶ or the phone's own frame; retry visible ones the PC has a preview for
@@ -434,18 +467,36 @@ function renderGrid() {
 // After "Hinzufügen" iOS first copies (from iCloud, if needed) and converts videos; no code runs until it hands
 // the files over, so say so instead of showing nothing. 'cancel' hides it again where Safari supports it.
 // Uploads run one after another into the library's top folder; files picked while one runs join the queue.
-const uploads = { items: [], done: 0, running: false, skipped: [], failed: [], doubles: [] }
+const uploads = { items: [], done: 0, sent: 0, running: false, skipped: [], failed: [], doubles: [], ctrl: null }
+const resetUploads = () => Object.assign(uploads, { done: 0, sent: 0, skipped: [], failed: [], doubles: [] })
+
+// text: null hides the bar. The bar stays below the header, so it is in sight wherever the grid is scrolled to.
+function uploadBar(text, { running = false, retry = false, error = false } = {}) {
+  $('upbar').hidden = text === null
+  $('up-msg').textContent = text ?? ''
+  $('upbar').classList.toggle('bad', error)
+  $('uprog').hidden = $('up-keep').hidden = !running
+  $('up-retry').hidden = !retry
+  $('up-stop').textContent = running ? 'Abbrechen' : 'Schließen'
+}
 
 function pickFiles() {
   if (!uploads.running) {
-    const msg = $('up-msg')
-    msg.textContent = 'Das Gerät bereitet die Auswahl vor … bei Videos kann das eine Weile dauern.'
-    msg.classList.remove('err')
-    msg.hidden = false
+    resetUploads()
+    uploadBar('Das Gerät bereitet die Auswahl vor … bei Videos kann das eine Weile dauern.')
   }
   $('pick').click()
 }
-$('pick').oncancel = () => { if (!uploads.running) $('up-msg').hidden = true }
+$('pick').oncancel = () => { if (!uploads.running) uploadBar(null) }
+$('up-stop').onclick = () => {
+  if (uploads.running) uploads.ctrl.abort()
+  else { resetUploads(); uploadBar(null) }
+}
+$('up-retry').onclick = () => {
+  uploads.items.push(...uploads.failed.map(f => ({ ...f.item, tries: 0 })))
+  resetUploads()
+  runQueue()
+}
 
 $('pick').onchange = () => {
   const files = [...$('pick').files]
@@ -467,7 +518,10 @@ document.addEventListener('visibilitychange', keepAwake)
 let hiddenAt = 0
 document.addEventListener('visibilitychange', () => {
   if (document.hidden) hiddenAt = Date.now()
-  else if (hiddenAt && reloadOnReturn(Date.now() - hiddenAt, uploads.running || shown != null)) location.reload()
+  else if (hiddenAt && reloadOnReturn(Date.now() - hiddenAt, $('s-lib').hidden || $('sheet').open || uploads.running || uploads.failed.length > 0 || shown != null)) {
+    keepPlace()
+    location.reload()
+  }
 })
 const inFront = () => new Promise(resolve => {
   if (!document.hidden) return resolve()
@@ -481,14 +535,15 @@ const inFront = () => new Promise(resolve => {
 async function runQueue() {
   const gen = epoch()
   uploads.running = true
+  const stop = uploads.ctrl = new AbortController()
+  const gone = () => gen !== epoch() || !state.folder
   keepAwake()
-  const msg = $('up-msg'), prog = $('uprog')
-  msg.classList.remove('err')
-  msg.hidden = prog.hidden = false
+  const prog = $('uprog')
+  const say = text => uploadBar(text, { running: true })
   try {
     const knownBy = new Map() // target folder -> its content; files can be queued for more than one library
     while (uploads.items.length) {
-      if (gen !== epoch() || !state.folder) break
+      if (gone() || stop.signal.aborted) break
       const item = uploads.items.shift()
       const { file: f, folder } = item
       // the whole library, not only the open folder: the same picture elsewhere counts too
@@ -497,53 +552,63 @@ async function runQueue() {
       // counted anew on every update, files picked meanwhile raise the total
       const label = () => {
         const total = uploads.done + 1 + uploads.items.length
-        return `${total > 1 ? `${uploads.done + 1}/${total}: ` : ''}${f.name} (${Math.round(f.size / 1e6)} MB)`
+        return `${total > 1 ? `${uploads.done + 1}/${total}: ` : ''}${f.name} (${Math.max(1, Math.round(f.size / 1e6))} MB)`
       }
-      msg.textContent = `Lese ${label()} …`
+      say(`Lese ${label()} …`)
       prog.value = 0
       const progress = (l, t) => {
         prog.value = t ? l / t : 0
-        msg.textContent = `Lade hoch ${label()} – ${Math.round(prog.value * 100)} %`
+        if (!stop.signal.aborted) say(`Lade hoch ${label()} – ${Math.round(prog.value * 100)}\u00A0%`)
       }
       try {
-        if (!await upload(folder, f, progress, known)) uploads.doubles.push(f.name)
-        if (gen !== epoch() || !state.folder) break
+        if (await upload(folder, f, progress, known, stop.signal)) uploads.sent++
+        else uploads.doubles.push(f.name)
+        if (gone()) break
       } catch (e) {
-        if (gen !== epoch() || !state.folder) break
+        if (gone() || stop.signal.aborted) break
         console.error(f.name, e)
         if ((item.tries = (item.tries ?? 0) + 1) < 3) { // most likely cut off in the background or by a network drop
-          await retryPause(3000 * item.tries, { online: () => navigator.onLine, cancelled: () => gen !== epoch() })
+          const wait = () => say(navigator.onLine ? `Gleich neuer Versuch: ${label()}` : 'Warte auf Verbindung …')
+          wait()
+          await retryPause(3000 * item.tries, { online: () => { wait(); return navigator.onLine }, cancelled: () => gone() || stop.signal.aborted })
           await inFront()
-          if (gen !== epoch() || !state.folder) break
+          if (gone() || stop.signal.aborted) break
           uploads.items.unshift(item)
           continue
         }
-        uploads.failed.push(f.name)
+        uploads.failed.push({ item, why: errorText(e, navigator.onLine) })
       }
       uploads.done++
     }
   } finally {
-    prog.hidden = true
     uploads.running = false
     wake?.release().catch(() => {})
     wake = null
   }
-  if (gen !== epoch() || !state.folder) {
+  if (gone()) {
     uploads.items.length = 0
-    Object.assign(uploads, { done: 0, skipped: [], failed: [], doubles: [] })
-    msg.hidden = true
+    resetUploads()
+    uploadBar(null)
     return
   }
-  const { skipped, doubles, failed } = uploads
+  const { skipped, doubles, failed, sent } = uploads
+  const summary = sent ? `${plural(sent, 'Datei', 'Dateien')} hochgeladen` : 'Nichts hochgeladen'
+  renderGrid()
+  if (stop.signal.aborted) {
+    uploads.items.length = 0
+    resetUploads()
+    uploadBar(null)
+    return toast(`Upload abgebrochen. ${summary}.`)
+  }
+  toast(`${summary}.`)
   const parts = []
   if (skipped.length) parts.push(`Übersprungen (Format kennt MediaVault nicht): ${skipped.join(', ')}`)
   if (doubles.length) parts.push(`Schon vorhanden, nicht hochgeladen: ${doubles.join(', ')}`)
-  if (failed.length) parts.push(`Fehlgeschlagen: ${failed.join(', ')}`)
-  msg.textContent = parts.join('. ')
-  msg.hidden = !parts.length
-  msg.classList.toggle('err', failed.length > 0)
-  Object.assign(uploads, { done: 0, skipped: [], failed: [], doubles: [] })
-  renderGrid()
+  if (failed.length) parts.push(`Nicht hochgeladen: ${failed.map(f => `${f.item.file.name} (${f.why})`).join(', ')}`)
+  if (!parts.length) return uploadBar(null)
+  uploadBar(`${summary}. ${parts.join('. ')}.`, { retry: failed.length > 0, error: failed.length > 0 })
+  uploads.done = uploads.sent = 0 // `failed` stays for "Erneut versuchen"
+  uploads.skipped = []; uploads.doubles = []
 }
 
 // ---- viewer ----
@@ -825,10 +890,9 @@ document.addEventListener('keydown', e => {
 $('retry').onclick = start
 function loginError(err) {
   const m = err?.message || String(err)
-  if (isNetworkError(err)) return 'Keine Verbindung.'
   if (/ENOENT|EKEY|invalid/i.test(m)) return 'E-Mail oder Passwort falsch.'
   if (/EMFAREQUIRED/.test(m)) return 'Bitte 2FA-Code eingeben.'
-  return m
+  return `${errorText(err, navigator.onLine)}. Bitte gleich noch einmal versuchen.`
 }
 $('show-pw').onchange = e => { $('password').type = e.target.checked ? 'text' : 'password' }
 $('login-form').onsubmit = async e => {
@@ -836,13 +900,16 @@ $('login-form').onsubmit = async e => {
   $('login-msg').textContent = ''
   const btn = $('login-form').querySelector('button')
   btn.disabled = true
+  btn.textContent = 'Anmelden …'
   try {
     state.storage = await login($('email').value.trim(), $('password').value, $('code').value.trim())
     $('password').value = ''
     afterLogin()
   } catch (err) {
+    console.error('login failed', err)
     $('login-msg').textContent = loginError(err)
   } finally {
+    btn.textContent = 'Anmelden'
     btn.disabled = false
   }
 }
@@ -852,17 +919,19 @@ $('sort').onchange = () => {
 }
 $('filter').onchange = renderGrid
 async function doLogout() {
-  if (!confirm('Abmelden und alle gespeicherten Dateien auf diesem Gerät löschen?')) return
+  if (!confirm('Abmelden?\n\nDeine Dateien bei MEGA und am PC bleiben. Von diesem Gerät verschwinden nur die Anmeldung und die zwischengespeicherten Kopien.'
+    + (uploads.running ? '\n\nDer laufende Upload wird abgebrochen.' : ''))) return
   // at most 5 s: a stalled upload must not block the logout
   await Promise.race([scores.flushAll().catch(() => {}), new Promise(r => setTimeout(r, 5000))])
   const left = scores.unsent()
-  if (left && !confirm(`${left} Bewertungen/Aufrufe wurden noch nicht gesendet und gehen beim Abmelden verloren. Trotzdem abmelden?`)) return
+  if (left && !confirm(`${plural(left, 'Bewertung oder Aufruf ist', 'Bewertungen und Aufrufe sind')} noch nicht bei MEGA und beim Abmelden verloren. Trotzdem abmelden?`)) return
   // stop work that would refill the caches
   libToken++
   clearLibRetry()
   scores.activate(null)
   queue.length = 0
   uploads.items.length = 0
+  uploads.ctrl?.abort()
   observer.disconnect()
   closeViewer()
   try { await state.storage?.close?.() } catch {}
@@ -872,4 +941,6 @@ async function doLogout() {
   show('s-login')
 }
 $('offline-logout').onclick = doLogout
+$('folder-cancel').onclick = () => show('s-lib')
+$('slow-reload').onclick = () => location.reload()
 start()

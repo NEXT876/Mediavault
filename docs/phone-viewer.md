@@ -33,7 +33,8 @@ and from MediaVault at its next scan).
 - Only files MediaVault already knows show a score on the phone; a photo
   uploaded from the phone can be rated after the next MediaVault start.
 - Back in front after two minutes or more, the phone app starts over to pick up
-  new files and the latest `phone.json` (not while uploading or showing a video).
+  new files and the latest `phone.json` (not while uploading, showing an item or
+  signing in) and returns to the same page, search, filter and scroll position.
 - MediaVault also puts the previews of the library's videos into
   `_MediaVault/thumbs/`, so the phone shows them without downloading the
   videos. A video MediaVault does not know yet shows ▶ until it was opened
@@ -50,6 +51,8 @@ and from MediaVault at its next scan).
   system trash (in a MEGA folder also to MEGA's rubbish bin, so they vanish
   on the phone), or only the entries are removed. An entry whose file cannot
   be deleted stays.
+- An upload can be cancelled; what failed can be sent again with one tap. iOS
+  stops uploads in the background, so keep the app open.
 - The phone skips uploads whose content is already in the library (same size
   and MEGA checksum, any name or date) and lists them after the upload. Only
   byte-identical files match; files uploaded before December 2026 carry no

@@ -60,13 +60,17 @@
   .panel, .card { background:var(--surface); border:1px solid var(--border); border-radius:10px; box-shadow:var(--glow); padding:16px; }
   .card { width:calc(100% - 32px); max-width:420px; margin:max(16px, 6vh) auto; }
   .card .btn { display:block; width:100%; margin-top:8px; text-align:center; }
-  .brand h1 { margin:0; font-size:var(--fs-title); font-weight:600; line-height:1.25; }
+  .brand h1, .card .brand h1 { margin:0; font-size:var(--fs-title); font-weight:600; line-height:1.25; }
   .brand small { display:block; color:var(--muted); }
   .brand { margin-bottom:12px; }
   .err { background:var(--danger); color:#fff; border-radius:8px; padding:8px 12px; margin:8px 0; }
   .err:empty { display:none; }
-  .check { display:flex; align-items:center; gap:8px; margin:8px 0; color:var(--muted); }
+  .lbl { display:block; margin-top:8px; font-size:var(--fs-caption); font-weight:600; }
+  .lbl .fld { font-size:var(--fs-body); font-weight:400; }
+  .check { display:flex; align-items:center; gap:8px; min-height:44px; color:var(--muted); }
   .check input { width:20px; height:20px; margin:0; }
+  .card h1 { margin:0; font-size:var(--fs-heading); }
+  .card .folder[aria-current] { border-color:var(--primary); background:var(--navbg); }
   .card .folder { display:flex; justify-content:space-between; gap:8px; overflow-wrap:anywhere; }
   .folder span { color:var(--muted); white-space:nowrap; }
 
@@ -85,8 +89,13 @@
   .pair { display:grid; grid-template-columns:1fr 1fr; gap:8px; }
   #rhint { margin:16px 0 0; }
   #lib-hint { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:8px 16px; padding:10px 16px; margin:0 0 12px; }
-  #up-msg { margin:0 0 12px; }
-  #uprog { display:block; width:100%; height:4px; margin-bottom:12px; appearance:none; border:0; background:var(--alt); }
+  #upbar { position:sticky; top:12px; z-index:3; display:flex; flex-wrap:wrap; align-items:center; gap:8px; margin:0 0 12px; padding:10px 12px;
+    background:var(--surface); border:1px solid var(--bstrong); border-radius:10px; box-shadow:0 4px 16px rgba(0, 0, 0, .25); }
+  #upbar.bad { border-color:var(--danger); }
+  #upbar > div { flex:1 1 180px; min-width:0; }
+  #upbar p { margin:0; font-size:var(--fs-caption); overflow-wrap:anywhere; }
+  #up-msg { max-height:30vh; overflow-y:auto; font-variant-numeric:tabular-nums; }
+  #uprog { display:block; width:100%; height:4px; appearance:none; border:0; background:var(--alt); }
   #uprog::-webkit-progress-bar { background:var(--alt); }
   #uprog::-webkit-progress-value { background:var(--primary); }
   #uprog::-moz-progress-bar { background:var(--primary); }
@@ -97,6 +106,7 @@
       padding:max(8px, env(safe-area-inset-top)) max(12px, env(safe-area-inset-right)) 8px max(12px, env(safe-area-inset-left)); }
     #top .brand { flex:1; min-width:0; margin:0; }
     #top .brand h1 { font-size:var(--fs-heading); line-height:1.2; }
+    #upbar { top:calc(max(8px, env(safe-area-inset-top)) + 61px); } /* below #top */
     #upload, #quick { flex:none; font-size:var(--fs-caption); }
     #quick { order:1; width:48px; padding:0; font-size:20px; /* icon size */ }
     #top .brand small { white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
@@ -292,26 +302,30 @@
 </style>
 </head>
 <body>
-<section id="s-start" class="mut" style="padding:16px">Lade …</section>
+<section id="s-start" class="card" role="status">
+  <p style="margin:0">Verbinde mit MEGA …</p>
+  <div id="slow" hidden><p class="mut">Das dauert länger als sonst. Bei vielen Dateien oder schwachem Netz kann das vorkommen.</p><button id="slow-reload" class="btn">Neu laden</button></div>
+</section>
 <section id="s-offline" class="card" hidden>
-  <p style="margin-top:0">Keine Verbindung.</p>
-  <p class="err" id="offline-msg"></p>
+  <h1>MediaVault kann nicht starten</h1>
+  <p id="offline-msg" role="alert"></p>
   <button id="retry" class="btn pri">Erneut versuchen</button>
   <button id="offline-logout" class="btn">Abmelden</button>
 </section>
 <section id="s-login" class="card" hidden>
-  <div class="brand"><h1>MediaVault</h1><small>Deine Medienbibliothek</small></div>
+  <div class="brand"><h1>MediaVault</h1><small>Mit deinem MEGA-Konto anmelden</small></div>
   <form id="login-form">
-    <input id="email" class="fld" type="email" placeholder="E-Mail" autocomplete="username" required>
-    <input id="password" class="fld" type="password" placeholder="Passwort" autocomplete="current-password" required>
+    <label class="lbl">E-Mail<input id="email" class="fld" type="email" autocomplete="username" required></label>
+    <label class="lbl">Passwort<input id="password" class="fld" type="password" autocomplete="current-password" required></label>
     <label class="check"><input id="show-pw" type="checkbox"> Passwort anzeigen</label>
-    <input id="code" class="fld" type="text" inputmode="numeric" placeholder="2FA-Code (optional)" autocomplete="one-time-code">
+    <label class="lbl">2FA-Code (nur falls eingerichtet)<input id="code" class="fld" type="text" inputmode="numeric" autocomplete="one-time-code"></label>
     <button type="submit" class="btn pri" style="margin-top:12px">Anmelden</button>
   </form>
-  <p class="err" id="login-msg"></p>
+  <p class="err" id="login-msg" role="alert"></p>
 </section>
 <section id="s-folder" class="card" hidden>
   <div class="brand"><h1>MediaVault</h1><small>Ordner wählen</small></div>
+  <button id="folder-cancel" class="btn" hidden>Abbrechen</button>
   <div id="folder-list"></div>
 </section>
 <div id="s-lib" hidden>
@@ -338,8 +352,11 @@
     <button data-page="more" class="n"><i aria-hidden="true">⋯</i>Mehr</button>
   </nav>
   <main>
-    <progress id="uprog" max="1" value="0" hidden></progress>
-    <p id="up-msg" class="mut" hidden></p>
+    <div id="upbar" role="group" aria-label="Upload" hidden>
+      <div><p id="up-msg"></p><p id="up-keep" class="mut">App geöffnet lassen, sonst stoppt der Upload.</p></div>
+      <button id="up-retry" class="btn pri">Erneut versuchen</button><button id="up-stop" class="btn">Abbrechen</button>
+      <progress id="uprog" max="1" value="0" aria-label="Upload-Fortschritt"></progress>
+    </div>
     <input id="pick" type="file" accept="image/*,video/*" multiple hidden>
     <section data-view="library">
       <div class="pagehead">

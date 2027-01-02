@@ -183,12 +183,15 @@ export async function makeThumb(node, blob) {
 
 // Uploads into `folder`. Returns null without uploading when `known` (from knownContent) already
 // holds the file's content or, for a video, its name and recording time; otherwise the new node, added to `known`.
-export async function upload(folder, file, onProgress, known = new Set()) {
+// `signal` stops feeding the file: MEGA only creates it once all of its bytes are there.
+// shortcut: a small file already handed over completely still appears after a cancel, delete it there if that matters.
+export async function upload(folder, file, onProgress, known = new Set(), signal = undefined) {
   const gen = generation
   // without the fingerprint the MEGA desktop app never syncs the file down to the PC
   const attributes = { c: await fingerprintFile(file, (file.lastModified || Date.now()) / 1000) }
   const keys = [contentKey(attributes.c, file.size), videoKey(file.name, (file.lastModified || 0) / 1000)].filter(Boolean)
   if (keys.some(k => known.has(k))) return null
+  signal?.throwIfAborted()
   const taken = new Set((folder.children ?? []).map(n => n.name.toLowerCase()))
   const name = uniqueName(file.name, taken)
   const up = folder.upload({ name, size: file.size, attributes })
@@ -196,7 +199,7 @@ export async function upload(folder, file, onProgress, known = new Set()) {
   // a failed transfer emits 'error' on the stream; without a listener it would throw and never settle up.complete
   const writeState = { aborted: false, onAbort: null }
   const stopWrite = () => { writeState.aborted = true; writeState.onAbort?.() }
-  const done = new Promise((res, rej) => { up.on?.('error', rej); up.complete.then(res, rej) })
+  const done = new Promise((res, rej) => { up.on?.('error', rej); up.complete.then(res, rej); signal?.addEventListener('abort', () => rej(signal.reason), { once: true }) })
   done.then(stopWrite, stopWrite)
   const writing = writeChunks(up, file, writeState)
   writing.catch(() => {})

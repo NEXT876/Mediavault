@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {
-  plural, mediaKind, showsAsImage, fingerprint, fingerprintTime, videoKey, contentKey, parseRange, knownContent, mimeType, collectMedia, listFolders, sortEntries, uniqueName, isNetworkError,
+  errorText, plural, mediaKind, showsAsImage, fingerprint, fingerprintTime, videoKey, contentKey, parseRange, knownContent, mimeType, collectMedia, listFolders, sortEntries, uniqueName, isNetworkError,
   DATA_DIR, relPath, applyEvents, scoreTier, smartWeight, pickRandom, targetAngle, randomPool, parseEntries, contrastColor, labelFlipped, liveBatches, reloadOnReturn, RELOAD_AFTER, isBlankFrame,
   createViewerGestures, PINCH_COOLDOWN_MS, retryPause,
 } from './logic.js'
@@ -445,4 +445,11 @@ test('sortEntries by score and by last viewing, files without an item last', () 
   const sorted = mode => sortEntries(nodes, mode, n => n.name, n => items[n.name]).map(n => n.name)
   assert.deepEqual(sorted('score'), ['c', 'a', 'b'])
   assert.deepEqual(sorted('watched'), ['a', 'c', 'b'])
+})
+
+test('errorText names the cause and never shows a raw message', () => {
+  assert.equal(errorText(new TypeError('Failed to fetch')), 'Keine Verbindung')
+  assert.equal(errorText(new Error('x'), false), 'Keine Verbindung')
+  assert.equal(errorText(new Error('EOVERQUOTA (-17): Request over quota')), 'Der MEGA-Speicher ist voll')
+  assert.equal(errorText(new Error('secret internals')), 'MEGA hat einen Fehler gemeldet')
 })

@@ -78,6 +78,16 @@ export function uniqueName(name, taken) {
 export const isNetworkError = e =>
   e instanceof TypeError && /load failed|failed to fetch|networkerror|network connection/i.test(e.message)
 
+// What went wrong, without the full stop. megajs errors carry MEGA's code in the message.
+export function errorText(e, online = true) {
+  const m = String(e?.message ?? e)
+  return !online || isNetworkError(e) ? 'Keine Verbindung'
+    : /OVERQUOTA/.test(m) ? 'Der MEGA-Speicher ist voll'
+    : /EACCESS/.test(m) ? 'MEGA erlaubt hier keine Änderungen'
+    : /EAGAIN|ERATELIMIT|ETEMPUNAVAIL|ETOOMANY/.test(m) ? 'MEGA ist gerade überlastet'
+    : 'MEGA hat einen Fehler gemeldet'
+}
+
 // '/'-joined names from below root down to node (the key in phone.json), null if node is not under root.
 export function relPath(node, root) {
   const names = []
